@@ -1,0 +1,5 @@
+data/
+*.db*
+**/testdata/fuzz/
+Dockerfile
+.dockerignore

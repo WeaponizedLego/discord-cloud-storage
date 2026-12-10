@@ -1,0 +1,460 @@
+openapi: 3.0.3
+info:
+  title: Shardbox API
+  version: 0.1.0
+  description: |
+    Headless API for Shardbox: cloud storage whose file bytes live as encrypted
+    15 MiB chunks in Discord messages. All /api routes need the `dcs_session`
+    cookie set by the OAuth flow at /auth/login (not part of this contract:
+    /auth/login, /auth/callback, /auth/bot-callback and POST /auth/logout are
+    browser redirects handled outside the generated server).
+servers:
+  - url: /
+security:
+  - session: []
+
+paths:
+  /api/me:
+    get:
+      operationId: getMe
+      tags: [account]
+      responses:
+        "200": { description: The signed-in user, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/guilds:
+    get:
+      operationId: listGuilds
+      tags: [guilds]
+      description: The user's Discord servers, marked with whether Shardbox is connected and whether the user may connect it.
+      responses:
+        "200": { description: Guilds, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/GuildSummary" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    get:
+      operationId: getGuild
+      tags: [guilds]
+      responses:
+        "200": { description: Connected guild, content: { application/json: { schema: { $ref: "#/components/schemas/Guild" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/invite:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    post:
+      operationId: createInvite
+      tags: [guilds]
+      description: URL that adds the bot to this guild. Needs Manage Server on the guild.
+      responses:
+        "200": { description: Invite URL, content: { application/json: { schema: { $ref: "#/components/schemas/InviteURL" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/provision:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    post:
+      operationId: provisionGuild
+      tags: [guilds]
+      description: Creates (or repairs) the category, chunk channels and manifest channel. Idempotent.
+      responses:
+        "200": { description: Provisioned guild, content: { application/json: { schema: { $ref: "#/components/schemas/Guild" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/nodes:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    get:
+      operationId: listNodes
+      tags: [files]
+      parameters:
+        - { name: parentId, in: query, required: false, description: Folder to list. Omit for the user's root., schema: { type: string } }
+      responses:
+        "200": { description: Children of the folder, content: { application/json: { schema: { $ref: "#/components/schemas/Listing" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/folders:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    post:
+      operationId: createFolder
+      tags: [files]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateFolderRequest" } } }
+      responses:
+        "201": { description: Created folder, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/files:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    post:
+      operationId: uploadFile
+      tags: [files]
+      description: Streams the request body into 15 MiB encrypted chunks posted to Discord. A name that already exists in the folder gets a " (n)" suffix.
+      parameters:
+        - { name: parentId, in: query, required: false, schema: { type: string } }
+        - { name: name, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 255 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201": { description: Stored file, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/search:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    get:
+      operationId: searchNodes
+      tags: [files]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200": { description: Matches in every folder, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Node" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/recent:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    get:
+      operationId: listRecent
+      tags: [files]
+      responses:
+        "200": { description: Most recently changed files, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Node" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/shared:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    get:
+      operationId: listShared
+      tags: [files]
+      responses:
+        "200": { description: Files with an active share link, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Node" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/trash:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    get:
+      operationId: listTrash
+      tags: [files]
+      responses:
+        "200": { description: Trashed nodes, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Node" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/nodes/{nodeId}:
+    parameters: [{ $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: getNode
+      tags: [files]
+      responses:
+        "200": { description: Node, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateNode
+      tags: [files]
+      description: Rename and/or move. Metadata only, so it is instant.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateNodeRequest" } } }
+      responses:
+        "200": { description: Updated node, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: trashNode
+      tags: [files]
+      description: Moves the node (and everything under it) to the trash. The janitor deletes chunk messages after the retention period.
+      responses:
+        "204": { description: Trashed }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/nodes/{nodeId}/restore:
+    parameters: [{ $ref: "#/components/parameters/NodeId" }]
+    post:
+      operationId: restoreNode
+      tags: [files]
+      responses:
+        "200": { description: Restored node, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/nodes/{nodeId}/content:
+    parameters: [{ $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: downloadNode
+      tags: [files]
+      description: Stitches, decrypts and streams the file. Supports a single HTTP Range.
+      parameters:
+        - { name: Range, in: header, required: false, schema: { type: string } }
+        - { name: inline, in: query, required: false, description: Serve with Content-Disposition inline (for previews)., schema: { type: boolean } }
+      responses:
+        "200": { description: Whole file, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "206": { description: Requested range, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "416": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /api/nodes/{nodeId}/chunks:
+    parameters: [{ $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: listChunks
+      tags: [files]
+      responses:
+        "200": { description: Where each chunk lives, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ChunkInfo" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/nodes/{nodeId}/verify:
+    parameters: [{ $ref: "#/components/parameters/NodeId" }]
+    post:
+      operationId: verifyNode
+      tags: [files]
+      description: Checks that every chunk message still exists in Discord and records missing ones.
+      responses:
+        "200": { description: Health, content: { application/json: { schema: { $ref: "#/components/schemas/VerifyResult" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /api/nodes/{nodeId}/share:
+    parameters: [{ $ref: "#/components/parameters/NodeId" }]
+    put:
+      operationId: createShare
+      tags: [sharing]
+      requestBody:
+        required: false
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateShareRequest" } } }
+      responses:
+        "200": { description: Share link (replaces any existing one), content: { application/json: { schema: { $ref: "#/components/schemas/ShareLink" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    get:
+      operationId: getShareLink
+      tags: [sharing]
+      responses:
+        "200": { description: Active share link, content: { application/json: { schema: { $ref: "#/components/schemas/ShareLink" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteShare
+      tags: [sharing]
+      responses:
+        "204": { description: Link revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/shares/{token}:
+    parameters: [{ $ref: "#/components/parameters/ShareToken" }]
+    get:
+      operationId: getSharedFile
+      tags: [sharing]
+      security: []
+      responses:
+        "200": { description: Public info about a shared file, content: { application/json: { schema: { $ref: "#/components/schemas/SharedFile" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/shares/{token}/content:
+    parameters: [{ $ref: "#/components/parameters/ShareToken" }]
+    get:
+      operationId: downloadSharedFile
+      tags: [sharing]
+      security: []
+      parameters:
+        - { name: Range, in: header, required: false, schema: { type: string } }
+      responses:
+        "200": { description: Whole file, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "206": { description: Requested range, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "416": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: dcs_session
+
+  parameters:
+    GuildId: { name: guildId, in: path, required: true, schema: { type: string } }
+    NodeId: { name: nodeId, in: path, required: true, schema: { type: string } }
+    ShareToken: { name: token, in: path, required: true, schema: { type: string } }
+
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, enum: [bad_request, unauthorized, forbidden, not_found, conflict, range_not_satisfiable, upstream, internal] }
+        message: { type: string }
+
+    User:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        avatarUrl: { type: string }
+
+    GuildSummary:
+      type: object
+      required: [id, name, canManage, connected]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        iconUrl: { type: string }
+        canManage: { type: boolean, description: User has Manage Server and may connect the bot. }
+        connected: { type: boolean, description: The bot is in the guild and Shardbox knows about it. }
+        approximateMemberCount: { type: integer }
+
+    Guild:
+      type: object
+      required: [id, name, status, channels, stats]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        iconUrl: { type: string }
+        status: { type: string, enum: [provisioning, ready, error] }
+        channels: { type: array, items: { $ref: "#/components/schemas/Channel" } }
+        stats: { $ref: "#/components/schemas/Stats" }
+
+    Channel:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [chunks, manifest] }
+
+    Stats:
+      type: object
+      required: [files, bytes, chunks]
+      properties:
+        files: { type: integer }
+        bytes: { type: integer, format: int64 }
+        chunks: { type: integer }
+
+    Node:
+      type: object
+      required: [id, guildId, name, kind, size, chunkCount, status, shared, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        guildId: { type: string }
+        parentId: { type: string, nullable: true }
+        name: { type: string }
+        kind: { type: string, enum: [folder, file] }
+        size: { type: integer, format: int64, description: Bytes. For folders, the total of everything inside. }
+        chunkCount: { type: integer }
+        mime: { type: string }
+        status: { type: string, enum: [ready, damaged] }
+        missingChunks: { type: array, items: { type: integer } }
+        shared: { type: boolean }
+        path: { type: string, description: Folder path, set in search, recent, shared and trash listings. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        trashedAt: { type: string, format: date-time }
+
+    Listing:
+      type: object
+      required: [folder, breadcrumbs, children]
+      properties:
+        folder: { $ref: "#/components/schemas/Node" }
+        breadcrumbs: { type: array, items: { $ref: "#/components/schemas/Crumb" } }
+        children: { type: array, items: { $ref: "#/components/schemas/Node" } }
+
+    Crumb:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+
+    ChunkInfo:
+      type: object
+      required: [index, size, channelId, channelName, messageId, present]
+      properties:
+        index: { type: integer }
+        size: { type: integer, format: int64 }
+        channelId: { type: string }
+        channelName: { type: string }
+        messageId: { type: string }
+        present: { type: boolean, description: False once a verify found the message gone. }
+
+    VerifyResult:
+      type: object
+      required: [total, present, missing]
+      properties:
+        total: { type: integer }
+        present: { type: integer }
+        missing: { type: array, items: { type: integer } }
+
+    CreateFolderRequest:
+      type: object
+      required: [name]
+      properties:
+        parentId: { type: string }
+        name: { type: string, minLength: 1, maxLength: 255 }
+
+    UpdateNodeRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+        parentId: { type: string, description: New parent folder. }
+
+    CreateShareRequest:
+      type: object
+      properties:
+        expiresInHours: { type: integer, minimum: 1, maximum: 720, default: 168 }
+
+    ShareLink:
+      type: object
+      required: [token, url, expiresAt]
+      properties:
+        token: { type: string }
+        url: { type: string }
+        expiresAt: { type: string, format: date-time }
+
+    SharedFile:
+      type: object
+      required: [name, size, mime, expiresAt]
+      properties:
+        name: { type: string }
+        size: { type: integer, format: int64 }
+        mime: { type: string }
+        expiresAt: { type: string, format: date-time }
+
+    InviteURL:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }

@@ -1,0 +1,25 @@
+.login { position: relative; min-height: 100vh; display: flex; flex-direction: column; padding: 32px clamp(20px, 5vw, 72px) 0; overflow: hidden; }
+.login > :not(.cube-bg):not(.grid-bg) { position: relative; z-index: 1; }
+.login__top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.login__status {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid #ffffff1a; border-radius: 999px;
+  font-size: 12px; color: var(--text-2); background: #07070daa; backdrop-filter: blur(8px);
+}
+.login__pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 10px var(--acc); animation: pulse 1.6s infinite; }
+.login__main { flex: 1; display: flex; flex-direction: column; justify-content: center; max-width: 1000px; padding: 72px 0; }
+.login__kicker { margin: 0; font-size: 14px; color: var(--acc); }
+.login__title { margin: 22px 0 0; font-family: var(--font-head); font-weight: 700; font-size: clamp(48px, 7vw, 104px); line-height: 0.95; letter-spacing: -0.045em; }
+.login__line { display: block; overflow: hidden; padding-bottom: 0.08em; }
+.login__word { display: inline-block; white-space: nowrap; margin-right: 0.24em; }
+.login__ltr { display: inline-block; will-change: transform; }
+.login__lede { max-width: 580px; margin: 30px 0 0; font-size: 19px; line-height: 1.6; color: var(--text-2); }
+.login__ctas { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 42px; }
+.login__ctas a { text-decoration: none; }
+.login__ghost { background: #07070d99; backdrop-filter: blur(8px); }
+.login__chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 36px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-2); }
+.login__chips li { padding: 7px 12px; border: 1px solid #ffffff1a; border-radius: 8px; background: #07070daa; }
+.login__ticker {
+  margin: 0 calc(-1 * clamp(20px, 5vw, 72px)); border-top: 1px solid #ffffff12; padding: 16px 0; overflow: hidden;
+  background: #07070dcc; font-size: 12px; color: var(--text-3); white-space: nowrap;
+}
+.login__ticker-track { display: inline-flex; gap: 48px; animation: marquee 38s linear infinite; }

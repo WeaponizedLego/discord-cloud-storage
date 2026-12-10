@@ -1,0 +1,12 @@
+# oapi-codegen config: strict std-library server generated from api/openapi.yaml.
+package: httpapi
+output: api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output-options:
+  # Streaming downloads with Range support are written by hand (download.go).
+  exclude-operation-ids:
+    - downloadNode
+    - downloadSharedFile

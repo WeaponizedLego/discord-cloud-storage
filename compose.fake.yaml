@@ -1,0 +1,23 @@
+# Overlay that swaps real Discord for the in-repo fake (server/cmd/fakediscord).
+# Everything works offline: OAuth, the bot, channels, messages and the CDN.
+services:
+  fakediscord:
+    build: { context: ./server, target: fakediscord }
+    environment:
+      FAKE_ADDR: ":8081"
+      FAKE_PUBLIC_URL: http://localhost:8081      # what the browser sees (OAuth pages)
+      FAKE_INTERNAL_URL: http://fakediscord:8081  # what the server sees (API + CDN)
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
+  server:
+    depends_on: [fakediscord]
+    environment:
+      DISCORD_API_BASE: http://fakediscord:8081/api/v10
+      DISCORD_AUTHORIZE_URL: http://localhost:8081/oauth2/authorize
+      DISCORD_CLIENT_ID: "100000000000000001"
+      DISCORD_CLIENT_SECRET: fake-client-secret
+      DISCORD_BOT_TOKEN: fake-bot-token
+      # Dev-only key. Never use this outside the fake stack.
+      DCS_MASTER_KEY: ZGV2LW9ubHktbWFzdGVyLWtleS0zMi1ieXRlcy0hISE=

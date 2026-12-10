@@ -1,0 +1,75 @@
+version: "2"
+
+linters:
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gocritic
+    - misspell
+    - noctx
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    gocritic:
+      disabled-checks: [ifElseChain, singleCaseSwitch]
+    depguard:
+      # The dependency rule from docs/architecture.md, enforced:
+      #   cmd → app → adapter/* → service/* → domain, chunk, crypt
+      rules:
+        pure-core:
+          list-mode: strict
+          files:
+            - "**/internal/domain/*.go"
+            - "**/internal/chunk/*.go"
+            - "**/internal/crypt/*.go"
+            - "!$test"
+          allow: [$gostd]
+        services-never-see-adapters:
+          files: ["**/internal/service/**/*.go", "!$test"]
+          deny:
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/adapter
+              desc: services talk to ports they declare, never to adapters
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/app
+              desc: only cmd may import the composition root
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/config
+              desc: services get typed Config structs, not the environment
+        adapters-stand-alone:
+          files: ["**/internal/adapter/**/*.go", "!$test"]
+          deny:
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/app
+              desc: only cmd may import the composition root
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/adapter/sqlite
+              desc: adapters never import each other (sqlite is wired in app)
+        discord-adapters-stand-alone:
+          files:
+            - "**/internal/adapter/sqlite/*.go"
+            - "**/internal/adapter/httpapi/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/adapter/discord
+              desc: adapters never import each other
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/adapter/discordoauth
+              desc: adapters never import each other
+        no-test-code-in-production:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/testkit/**"
+            - "!**/cmd/fakediscord/*.go"
+          deny:
+            - pkg: github.com/WeaponizedLego/discord-cloud-storage/server/internal/testkit
+              desc: testkit is for tests (and the fake Discord binary) only
+  exclusions:
+    generated: lax
+    presets: [std-error-handling]
+    rules:
+      - path: _test\.go
+        linters: [noctx, bodyclose, unparam]
+
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/WeaponizedLego/discord-cloud-storage]

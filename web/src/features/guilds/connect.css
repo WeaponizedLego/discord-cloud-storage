@@ -1,0 +1,48 @@
+.connect { position: relative; min-height: 100vh; padding: 32px clamp(20px, 5vw, 72px) 56px; display: flex; flex-direction: column; gap: 36px; overflow: hidden; }
+.connect > :not(.cube-bg):not(.grid-bg) { position: relative; z-index: 1; }
+.connect__top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.connect__stepper { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.connect__stepper li { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; border: 1px solid #ffffff1a; color: var(--text-3); background: #07070dcc; }
+.connect__stepper li.is-active { border-color: var(--acc); color: var(--text); }
+.connect__stepper li.is-done { color: var(--text); }
+.connect__dot { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 10px; background: var(--text-3); color: var(--ink); }
+.is-done .connect__dot { background: var(--acc); }
+.is-active .connect__dot { background: var(--text); }
+.connect__body { display: flex; flex-wrap: wrap; gap: 36px; align-items: flex-start; }
+.connect__pick { flex: 999 1 560px; min-width: 0; }
+.connect__pick h1 { margin: 0; font-family: var(--font-head); font-size: clamp(40px, 5vw, 64px); line-height: 1; letter-spacing: -0.04em; }
+.connect__lede { margin: 18px 0 0; max-width: 620px; font-size: 17px; line-height: 1.6; color: var(--text-2); }
+.connect__note { margin-top: 28px; color: var(--text-3); font-size: 13px; }
+.connect__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; margin-top: 32px; }
+.srv {
+  width: 100%; display: flex; align-items: center; gap: 14px; padding: 16px; text-align: left; border-radius: 18px;
+  border: 1px solid #ffffff1a; background: #0b0b14cc; backdrop-filter: blur(10px);
+  transition: transform 0.3s var(--ease-out), border-color 0.3s, background 0.3s;
+}
+.srv:not(:disabled):hover { transform: translateY(-4px) scale(1.02); border-color: #ffffff55; }
+.srv:disabled { opacity: 0.5; }
+.srv.is-selected { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, #0b0b14); }
+.srv__tile { flex: none; width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; font-family: var(--font-head); font-weight: 700; font-size: 18px; color: var(--ink); object-fit: cover; }
+.srv__text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.srv__name { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv__meta { font-size: 12px; color: var(--text-2); }
+.term { flex: 1 1 380px; min-width: 0; border: 1px solid #ffffff1a; border-radius: 22px; background: #0b0b14e6; backdrop-filter: blur(14px); overflow: hidden; }
+.term__bar { display: flex; align-items: center; gap: 8px; padding: 14px 18px; border-bottom: 1px solid #ffffff12; font-size: 12px; color: var(--text-3); }
+.term__light { width: 10px; height: 10px; border-radius: 50%; }
+.term__title { margin-left: 8px; }
+.term__body { padding: 22px 20px; display: flex; flex-direction: column; gap: 14px; font-size: 13px; }
+.term__lines { display: flex; flex-direction: column; gap: 14px; }
+.term__idle, .term__hint { margin: 0; color: var(--text-3); line-height: 1.6; }
+.term__caret { display: inline-block; width: 8px; height: 15px; margin-left: 4px; vertical-align: -2px; background: var(--acc); animation: caret 1s steps(1) infinite; }
+.term__cmd { margin: 0; color: var(--text); }
+.term__line { display: flex; gap: 12px; align-items: baseline; margin: 0; color: var(--text-3); }
+.term__line--ok { color: var(--acc); }
+.term__line--run { color: #ff8ab5; }
+.term__line--run .term__mark { animation: pulse 0.7s infinite; }
+.term__line--err { color: #ff8ab5; }
+.term__mark { flex: none; }
+.term__text { flex: 1; min-width: 0; }
+.term__code { flex: none; color: var(--text-3); }
+.term__err { margin: 0; color: #ff8ab5; }
+.term__cta { width: 100%; height: 54px; margin-top: 10px; border-radius: 14px; font-size: 16px; font-family: var(--font-body); text-decoration: none; }
+.term__cta--glow { animation: glow 1.8s infinite; }
