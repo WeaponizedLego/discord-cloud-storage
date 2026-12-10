@@ -32,6 +32,9 @@ Researched 2026-12-10. The goal: a Dropbox-like web app where you sign in with D
 
 ## 2. Terms of Service: the elephant in the room
 
+> **Updated 2026-12-10:** a fuller reading of the current terms, with section
+> references and what we do about it, is in [discord-policy.md](discord-policy.md).
+
 - The Developer Policy has **no explicit ban** on using Discord as storage.
 - It does forbid circumventing API limits ("will not attempt to circumvent, such limitations we set for each API"). Chunking files to get around the upload limit is arguably exactly that.
 - Discord made CDN links expire in late 2023 specifically to stop people using it as a file host. The intent is clear.

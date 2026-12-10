@@ -9,7 +9,8 @@ metadata, and backs that up into Discord too.
 > A proof of concept, for fun. Discord's developer policy forbids getting
 > around API limits, and this is arguably exactly that. The bot (and your
 > files) can be banned at any time. Never keep the only copy of anything here.
-> See [docs/research.md](docs/research.md).
+> See [docs/discord-policy.md](docs/discord-policy.md) for what Discord's
+> terms say and how we limit the risk, and [docs/research.md](docs/research.md).
 
 ## Run it
 
