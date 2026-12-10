@@ -1,57 +1,79 @@
 import { describe, expect, it } from 'vitest';
 import { CHUNK_SIZE } from '../../shared/chunks';
-import { jobsToStart, queueReducer, remainingChunks, storedChunks, tilesFor, type UploadJob } from './uploadQueue';
+import { bytesSent, jobsToStart, newJob, queueReducer, remainingChunks, storedChunks, tilesFor, type QueueAction, type UploadJob } from './uploadQueue';
 
 const job = (over: Partial<UploadJob> = {}): UploadJob => ({
-  id: 'j',
-  guildId: 'g',
-  name: 'clip.mp4',
-  size: CHUNK_SIZE * 3,
-  sent: 0,
+  ...newJob({ id: 'j', guildId: 'g', name: 'clip.mp4', size: CHUNK_SIZE * 3 }),
   status: 'uploading',
   ...over,
 });
 
-describe('progress → chunk tiles', () => {
-  it('queues everything before bytes flow, with the first chunk sealing', () => {
-    expect(tilesFor(job())).toEqual(['sealing', 'queued', 'queued']);
+const run = (start: UploadJob, ...actions: QueueAction[]): UploadJob => {
+  const [out] = actions.reduce<UploadJob[]>((q, a) => queueReducer(q, a), [start]);
+  if (!out) throw new Error('job vanished');
+  return out;
+};
+
+describe('chunk tiles follow receipts', () => {
+  it('starts with every chunk queued', () => {
+    expect(tilesFor(job())).toEqual(['queued', 'queued', 'queued']);
   });
 
-  it('marks a chunk stored once all its bytes passed', () => {
-    expect(tilesFor(job({ sent: CHUNK_SIZE + 10 }))).toEqual(['stored', 'sealing', 'queued']);
+  it('shows a chunk sealing while its PUT is in flight, however many bytes went', () => {
+    const j = run(job(), { type: 'chunkStart', id: 'j', index: 1 }, { type: 'chunkProgress', id: 'j', index: 1, loaded: CHUNK_SIZE });
+    expect(tilesFor(j)).toEqual(['queued', 'sealing', 'queued']);
+    expect(storedChunks(j)).toBe(0);
   });
 
-  it('keeps the last chunk sealing until the server answers', () => {
-    expect(tilesFor(job({ sent: CHUNK_SIZE * 3 }))).toEqual(['stored', 'stored', 'sealing']);
-    expect(storedChunks(job({ sent: CHUNK_SIZE * 3 }))).toBe(2);
+  it('marks a chunk stored only when its receipt arrives, in any order', () => {
+    const j = run(
+      job(),
+      { type: 'chunkStart', id: 'j', index: 0 },
+      { type: 'chunkStart', id: 'j', index: 2 },
+      { type: 'chunkStored', id: 'j', index: 2 },
+    );
+    expect(tilesFor(j)).toEqual(['sealing', 'queued', 'stored']);
+    expect(storedChunks(j)).toBe(1);
   });
 
-  it('is all stored when done and all queued when waiting', () => {
-    expect(tilesFor(job({ status: 'done' }))).toEqual(['stored', 'stored', 'stored']);
-    expect(tilesFor(job({ status: 'queued' }))).toEqual(['queued', 'queued', 'queued']);
+  it('puts a retried chunk back in the queue', () => {
+    const j = run(job(), { type: 'chunkStart', id: 'j', index: 0 }, { type: 'chunkRetry', id: 'j', index: 0 });
+    expect(tilesFor(j)[0]).toBe('queued');
+    expect(j.inFlight).toEqual({});
+  });
+
+  it('takes chunk count, size and already-received chunks from the session', () => {
+    const j = run(job({ size: 1000 }), { type: 'session', id: 'j', chunkSize: 256, chunkCount: 4, received: [1, 3] });
+    expect(tilesFor(j)).toEqual(['queued', 'stored', 'queued', 'stored']);
   });
 
   it('groups chunks into at most maxTiles tiles for huge files', () => {
-    const big = job({ size: CHUNK_SIZE * 1000, sent: CHUNK_SIZE * 500 });
+    const big = job({ size: CHUNK_SIZE * 1000, chunks: Array.from({ length: 1000 }, (_, i) => (i < 500 ? 'stored' : 'queued')) });
     const tiles = tilesFor(big, 100);
     expect(tiles).toHaveLength(100);
     expect(tiles.filter((t) => t === 'stored')).toHaveLength(50);
-    expect(tiles[50]).toBe('sealing');
+    expect(tiles[50]).toBe('queued');
   });
 
-  it('shows a tiny file as one tile', () => {
-    expect(tilesFor(job({ size: 12, status: 'done' }))).toEqual(['stored']);
+  it('sums whole stored chunks and in-flight bytes', () => {
+    const j = run(
+      job({ size: CHUNK_SIZE * 2 + 10 }),
+      { type: 'session', id: 'j', chunkSize: CHUNK_SIZE, chunkCount: 3, received: [] },
+      { type: 'chunkStored', id: 'j', index: 2 },
+      { type: 'chunkStart', id: 'j', index: 0 },
+      { type: 'chunkProgress', id: 'j', index: 0, loaded: 100 },
+    );
+    expect(bytesSent(j)).toBe(10 + 100);
   });
 });
 
 describe('queue', () => {
   it('runs the reducer lifecycle', () => {
-    let q = queueReducer([], { type: 'add', jobs: [job({ id: 'a', status: 'queued' }), job({ id: 'b', status: 'queued' })] });
+    let q = queueReducer([], { type: 'add', jobs: [newJob({ id: 'a', guildId: 'g', name: 'a', size: CHUNK_SIZE * 3 }), newJob({ id: 'b', guildId: 'g', name: 'b', size: 5 })] });
     q = queueReducer(q, { type: 'start', id: 'a' });
-    q = queueReducer(q, { type: 'progress', id: 'a', sent: 42 });
-    expect(q[0]).toMatchObject({ status: 'uploading', sent: 42 });
+    expect(q[0]).toMatchObject({ status: 'uploading' });
     q = queueReducer(q, { type: 'done', id: 'a' });
-    expect(q[0]).toMatchObject({ status: 'done', sent: CHUNK_SIZE * 3 });
+    expect(q[0] && storedChunks(q[0])).toBe(3);
     q = queueReducer(q, { type: 'fail', id: 'b', error: 'nope' });
     expect(q[1]).toMatchObject({ status: 'error', error: 'nope' });
     expect(queueReducer(q, { type: 'clearFinished' })).toEqual([]);
@@ -65,6 +87,7 @@ describe('queue', () => {
   });
 
   it('counts chunks left across active jobs', () => {
-    expect(remainingChunks([job({ sent: CHUNK_SIZE }), job({ id: 'x', status: 'done' }), job({ id: 'y', status: 'queued' })])).toBe(5);
+    const halfway = run(job(), { type: 'chunkStored', id: 'j', index: 0 });
+    expect(remainingChunks([halfway, job({ id: 'x', status: 'done' }), job({ id: 'y', status: 'queued' })])).toBe(5);
   });
 });

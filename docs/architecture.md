@@ -10,6 +10,9 @@ Background: [research.md](research.md).
 - **Byte ranges use stored chunk sizes** (`chunk.Locate`), so changing `DCS_CHUNK_SIZE` never breaks old files.
 - **Backups don't use pins.** Each backup is N part messages plus one index message; restore reads the newest index in `#dcs-manifest`. Superseded backups go to the janitor's deletion queue. (Discord changed its pins API in 2025, so this avoids depending on it.)
 - **No file versions yet.** Uploading a name that already exists creates `name (1).ext`.
+- **Resumable uploads (added for Cloudflare).** Browsers start an upload session, PUT each 15 MiB chunk as its own request (any order, retries replace), then complete it. Cloudflare caps request bodies at 100 MB. The one-shot `POST /files` stays for scripts. The janitor discards sessions left unfinished for 24 hours.
+- **Discord is also the database's durable home.** With `DCS_RESTORE_ON_BOOT=true`, a server without a database restores the newest backup found in any guild the bot is in. It refuses to start empty if Discord can't be read, so it never overwrites a good backup. "Has anything changed?" compares a digest of the rows, not the file bytes, which SQLite rewrites on reopen. Session IDs are stored hashed, so backups can include sessions and users stay signed in across restarts.
+- **Hosting.** `deploy/cloudflare` runs the server in a Cloudflare Container behind a Worker (one Durable Object, one instance), with the SPA on Pages. See its README.
 - **Guild provisioning** creates a `shardbox` category, `#shard-00`…`#shard-03` and `#dcs-manifest`, all hidden from `@everyone` and visible only to the bot.
 
 ## Decisions so far

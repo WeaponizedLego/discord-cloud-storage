@@ -4,8 +4,10 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,6 +23,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/WeaponizedLego/discord-cloud-storage/server/internal/domain"
+	"github.com/WeaponizedLego/discord-cloud-storage/server/internal/service/backup"
 )
 
 //go:embed migrations/*.sql
@@ -115,32 +118,110 @@ func (d *DB) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// Snapshot returns a compact copy of the database without sessions and
-// backup bookkeeping, so that unchanged metadata produces identical bytes.
-func (d *DB) Snapshot(ctx context.Context) ([]byte, error) {
+// Snapshot returns a compact copy of the database without backup
+// bookkeeping, plus a digest of its rows. Sessions are included (they are
+// stored hashed) so users stay signed in when a backup is restored.
+func (d *DB) Snapshot(ctx context.Context) (backup.Snapshot, error) {
 	dir, err := os.MkdirTemp("", "dcs-snapshot-*")
 	if err != nil {
-		return nil, err
+		return backup.Snapshot{}, err
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "snapshot.db")
 	if _, err := d.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
-		return nil, fmt.Errorf("vacuum into: %w", err)
+		return backup.Snapshot{}, fmt.Errorf("vacuum into: %w", err)
 	}
 	snap, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
-		return nil, err
+		return backup.Snapshot{}, err
 	}
-	for _, stmt := range []string{`DELETE FROM sessions`, `DELETE FROM backups`, `VACUUM`} {
+	defer snap.Close()
+	for _, stmt := range []string{`DELETE FROM backups`, `VACUUM`} {
 		if _, err := snap.ExecContext(ctx, stmt); err != nil {
-			_ = snap.Close()
-			return nil, fmt.Errorf("scrub snapshot: %w", err)
+			return backup.Snapshot{}, fmt.Errorf("scrub snapshot: %w", err)
 		}
 	}
+	digest, err := contentDigest(ctx, snap)
+	if err != nil {
+		return backup.Snapshot{}, err
+	}
 	if err := snap.Close(); err != nil {
+		return backup.Snapshot{}, err
+	}
+	data, err := os.ReadFile(path)
+	return backup.Snapshot{Data: data, Digest: digest}, err
+}
+
+// contentDigest hashes every row of every table in a canonical order. File
+// bytes are no good for "did anything change?": SQLite rewrites header
+// fields (journal mode, counters) when a file is merely reopened.
+func contentDigest(ctx context.Context, db *sql.DB) (string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		return "", err
+	}
+	var tables []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			rows.Close()
+			return "", err
+		}
+		tables = append(tables, t)
+	}
+	rows.Close()
+	h := sha256.New()
+	for _, t := range tables {
+		lines, err := tableLines(ctx, db, t)
+		if err != nil {
+			return "", err
+		}
+		sort.Strings(lines)
+		fmt.Fprintf(h, "table %q %d\n", t, len(lines))
+		for _, l := range lines {
+			h.Write([]byte(l))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// tableLines renders each row unambiguously (type tag and length per value).
+func tableLines(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT * FROM "`+strings.ReplaceAll(table, `"`, `""`)+`"`)
+	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	var out []string
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		var b strings.Builder
+		for _, v := range vals {
+			switch x := v.(type) {
+			case nil:
+				b.WriteString("n;")
+			case []byte:
+				fmt.Fprintf(&b, "b%d:%x;", len(x), x)
+			case string:
+				fmt.Fprintf(&b, "s%d:%s;", len(x), x)
+			default:
+				fmt.Fprintf(&b, "v:%v;", x)
+			}
+		}
+		out = append(out, b.String()+"\n")
+	}
+	return out, rows.Err()
 }
 
 // --- helpers ---

@@ -60,11 +60,25 @@ type GCQueue interface {
 	EnqueueGC(ctx context.Context, refs []domain.ChunkRef) error
 }
 
+// UploadStore persists resumable upload sessions.
+type UploadStore interface {
+	CreateUpload(ctx context.Context, u domain.Upload) error
+	GetUpload(ctx context.Context, id domain.NodeID) (domain.Upload, error)
+	UploadChunks(ctx context.Context, id domain.NodeID) ([]domain.Chunk, error)
+	// PutUploadChunk records a chunk, queueing any message it replaces for deletion.
+	PutUploadChunk(ctx context.Context, c domain.Chunk) error
+	// CompleteUpload creates file n from session n.ID's chunks and deletes the session.
+	CompleteUpload(ctx context.Context, n domain.Node) error
+	// DeleteUpload removes a session and queues its chunks for deletion.
+	DeleteUpload(ctx context.Context, id domain.NodeID) error
+}
+
 // Store is everything the service persists.
 type Store interface {
 	NodeStore
 	ChunkStore
 	ShareStore
+	UploadStore
 	GCQueue
 }
 

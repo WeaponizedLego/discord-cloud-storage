@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -128,5 +129,43 @@ func TestRestoreWithoutBackups(t *testing.T) {
 	e := setup(t, 4096)
 	if _, err := e.svc.Restore(context.Background(), fakediscord.GuildDen, "dcs-manifest"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("restore from an empty channel = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRestoreLatestPicksTheNewestGuild(t *testing.T) {
+	t.Parallel()
+	e := setup(t, 4096)
+	ctx := e.w.Ctx
+	e.w.Upload("first.txt", []byte("1"))
+	if _, err := e.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.w.Clock.Advance(time.Minute)
+	e.w.Upload("second.txt", []byte("2"))
+	if _, err := e.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A second guild the bot is in, with no manifest channel, is skipped.
+	e.fake.AddBot(fakediscord.GuildLAN)
+
+	r, err := e.svc.RestoreLatest(ctx, "dcs-manifest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.From != fakediscord.GuildDen || len(r.Records) != 1 {
+		t.Fatalf("restored from %s with records %+v", r.From, r.Records)
+	}
+	path := filepath.Join(t.TempDir(), "r.db")
+	if err := os.WriteFile(path, r.DB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var files int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE kind = 'file'`).Scan(&files); err != nil || files != 2 {
+		t.Fatalf("restored %d files, %v; want the newest backup with both", files, err)
 	}
 }

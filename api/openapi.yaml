@@ -99,7 +99,10 @@ paths:
     post:
       operationId: uploadFile
       tags: [files]
-      description: Streams the request body into 15 MiB encrypted chunks posted to Discord. A name that already exists in the folder gets a " (n)" suffix.
+      description: |
+        One-shot upload for scripts and small files: streams the body into 15 MiB encrypted
+        chunks. Behind Cloudflare a request body is capped at 100 MB, so browsers use the
+        upload sessions below instead. A name that already exists gets a " (n)" suffix.
       parameters:
         - { name: parentId, in: query, required: false, schema: { type: string } }
         - { name: name, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 255 } }
@@ -115,6 +118,78 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
+
+  /api/guilds/{guildId}/uploads:
+    parameters: [{ $ref: "#/components/parameters/GuildId" }]
+    post:
+      operationId: startUpload
+      tags: [uploads]
+      description: |
+        Starts a resumable upload. The client then PUTs each chunk (exactly chunkSize bytes,
+        the last one shorter) in any order and with any parallelism, and finally completes it.
+        Each chunk is encrypted and posted to Discord as soon as it arrives. Sessions that are
+        not completed within 24 hours are discarded and their chunks deleted.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/StartUploadRequest" } } }
+      responses:
+        "201": { description: Upload session, content: { application/json: { schema: { $ref: "#/components/schemas/UploadSession" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/uploads/{uploadId}:
+    parameters: [{ $ref: "#/components/parameters/UploadId" }]
+    get:
+      operationId: getUpload
+      tags: [uploads]
+      description: The session's state, including which chunks have arrived (to resume).
+      responses:
+        "200": { description: Upload session, content: { application/json: { schema: { $ref: "#/components/schemas/UploadSession" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: abortUpload
+      tags: [uploads]
+      description: Cancels the upload; chunks already posted are queued for deletion.
+      responses:
+        "204": { description: Aborted }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/uploads/{uploadId}/chunks/{index}:
+    parameters:
+      - { $ref: "#/components/parameters/UploadId" }
+      - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 } }
+    put:
+      operationId: uploadChunk
+      tags: [uploads]
+      description: Stores one chunk. Sending the same index again replaces it (safe to retry).
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200": { description: Chunk stored in Discord, content: { application/json: { schema: { $ref: "#/components/schemas/ChunkReceipt" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /api/uploads/{uploadId}/complete:
+    parameters: [{ $ref: "#/components/parameters/UploadId" }]
+    post:
+      operationId: completeUpload
+      tags: [uploads]
+      description: Turns a session whose chunks have all arrived into a file.
+      responses:
+        "201": { description: Stored file, content: { application/json: { schema: { $ref: "#/components/schemas/Node" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/guilds/{guildId}/search:
     parameters: [{ $ref: "#/components/parameters/GuildId" }]
@@ -303,6 +378,7 @@ components:
     GuildId: { name: guildId, in: path, required: true, schema: { type: string } }
     NodeId: { name: nodeId, in: path, required: true, schema: { type: string } }
     ShareToken: { name: token, in: path, required: true, schema: { type: string } }
+    UploadId: { name: uploadId, in: path, required: true, schema: { type: string } }
 
   responses:
     Error:
@@ -458,3 +534,33 @@ components:
       required: [url]
       properties:
         url: { type: string }
+
+    StartUploadRequest:
+      type: object
+      required: [name, size]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+        parentId: { type: string, description: Destination folder. Omit for the root. }
+        size: { type: integer, format: int64, minimum: 0, description: Total file size in bytes. }
+
+    UploadSession:
+      type: object
+      required: [id, guildId, name, size, chunkSize, chunkCount, received, expiresAt]
+      properties:
+        id: { type: string }
+        guildId: { type: string }
+        parentId: { type: string, nullable: true }
+        name: { type: string }
+        size: { type: integer, format: int64 }
+        chunkSize: { type: integer, description: Bytes per chunk; only the last chunk may be shorter. }
+        chunkCount: { type: integer }
+        received: { type: array, items: { type: integer }, description: Indexes already stored. }
+        expiresAt: { type: string, format: date-time }
+
+    ChunkReceipt:
+      type: object
+      required: [index, size, channelName]
+      properties:
+        index: { type: integer }
+        size: { type: integer, format: int64 }
+        channelName: { type: string, description: Channel the chunk went to, without "#". }

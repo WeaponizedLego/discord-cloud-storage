@@ -7,10 +7,17 @@ import (
 	"github.com/WeaponizedLego/discord-cloud-storage/server/internal/domain"
 )
 
+// Snapshot is a copy of the metadata database plus a digest of its rows.
+// The digest changes only when the data does, unlike the file's bytes.
+type Snapshot struct {
+	Data   []byte
+	Digest string
+}
+
 // Snapshotter produces a consistent copy of the metadata database without
-// sessions or backup bookkeeping (so unchanged metadata hashes the same).
+// backup bookkeeping.
 type Snapshotter interface {
-	Snapshot(ctx context.Context) ([]byte, error)
+	Snapshot(ctx context.Context) (Snapshot, error)
 }
 
 // Store knows which guilds to back up to and remembers the last backup.
@@ -34,6 +41,8 @@ type Discord interface {
 	// Get returns the first attachment of a message.
 	Get(ctx context.Context, ref domain.ChunkRef) ([]byte, error)
 	ChannelByName(ctx context.Context, guild domain.GuildID, name string) (domain.ChannelID, error)
+	// BotGuilds lists every guild the bot is in.
+	BotGuilds(ctx context.Context) ([]domain.GuildID, error)
 }
 
 // Message is a Discord message's ID and text.
@@ -46,6 +55,7 @@ type Message struct {
 type Record struct {
 	GuildID        domain.GuildID
 	IndexMessageID domain.MessageID
-	SHA256         string
-	CreatedAt      time.Time
+	// Digest is the backed-up snapshot's content digest.
+	Digest    string
+	CreatedAt time.Time
 }

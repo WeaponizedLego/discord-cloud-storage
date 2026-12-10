@@ -10,6 +10,8 @@ export type ApiListing = Schemas['Listing'];
 export type ApiChunk = Schemas['ChunkInfo'];
 export type ApiShareLink = Schemas['ShareLink'];
 export type ApiUser = Schemas['User'];
+export type ApiUploadSession = Schemas['UploadSession'];
+export type ApiChunkReceipt = Schemas['ChunkReceipt'];
 export type ErrorCode = Schemas['Error']['code'] | 'network';
 
 /** Every failed API call throws this, so callers can switch on status and code. */
@@ -33,6 +35,11 @@ let onUnauthorized = (): void => {
 /** Replace what happens on a 401 (tests and the router use this). */
 export function setUnauthorizedHandler(fn: () => void): void {
   onUnauthorized = fn;
+}
+
+/** Runs the 401 behaviour (for calls made outside openapi-fetch, like XHR uploads). */
+export function notifyUnauthorized(): void {
+  onUnauthorized();
 }
 
 const authMiddleware: Middleware = {

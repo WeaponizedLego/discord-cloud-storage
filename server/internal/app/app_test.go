@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,11 +24,13 @@ import (
 )
 
 type harness struct {
-	t     *testing.T
-	app   *app.App
-	fake  *fakediscord.Server
-	url   string
-	clock *fakes.Clock
+	t       *testing.T
+	app     *app.App
+	fake    *fakediscord.Server
+	url     string
+	clock   *fakes.Clock
+	cfg     config.Config
+	handler *http.Handler
 }
 
 func newHarness(t *testing.T) *harness {
@@ -47,14 +50,36 @@ func newHarness(t *testing.T) *harness {
 		DiscordClientID: "cid", DiscordClientSecret: "secret", DiscordBotToken: "bot",
 		DiscordAPIBase: fakeSrv.URL + "/api/v10", DiscordAuthorizeURL: fakeSrv.URL + "/oauth2/authorize",
 		ChunkSize: 1 << 20, ChunkChannels: 4, UploadConcurrency: 3, TrashRetention: time.Hour,
+		RestoreOnBoot: true,
 	}
-	a, err := app.New(context.Background(), cfg, testkit.Quiet(), app.Deps{Now: clock.Now})
+	h := &harness{t: t, fake: fake, url: appSrv.URL, clock: clock, cfg: cfg, handler: &handler}
+	h.boot()
+	return h
+}
+
+// boot starts (or restarts) the server process against the same fake Discord.
+func (h *harness) boot() {
+	h.t.Helper()
+	a, err := app.New(context.Background(), h.cfg, testkit.Quiet(), app.Deps{Now: h.clock.Now})
 	if err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = a.Close() })
-	handler = a.Handler()
-	return &harness{t: t, app: a, fake: fake, url: appSrv.URL, clock: clock}
+	h.t.Cleanup(func() { _ = a.Close() })
+	h.app = a
+	*h.handler = a.Handler()
+}
+
+// wipeDisk simulates a host that throws the container's disk away.
+func (h *harness) wipeDisk() {
+	h.t.Helper()
+	if err := h.app.Close(); err != nil {
+		h.t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(h.cfg.DBPath + suffix); err != nil && !os.IsNotExist(err) {
+			h.t.Fatal(err)
+		}
+	}
 }
 
 // browser follows OAuth redirects but stops at SPA pages, like a real one
@@ -298,4 +323,108 @@ func TestErrorsAreJSON(t *testing.T) {
 	if loc, _ := url.Parse(resp.Header.Get("Location")); loc == nil || loc.Query().Get("error") != "state" {
 		t.Fatalf("forged callback redirected to %v", resp.Header.Get("Location"))
 	}
+}
+
+// connect signs in, invites the bot and provisions The Gremlin Den.
+func (h *harness) connect(b *http.Client) {
+	h.t.Helper()
+	h.do(b, "GET", "/auth/login", nil, nil)
+	h.fake.AddBot(fakediscord.GuildDen)
+	h.json(b, "POST", "/api/guilds/"+fakediscord.GuildDen+"/provision", nil, http.StatusOK, nil)
+}
+
+type session struct {
+	ID         string `json:"id"`
+	ChunkSize  int    `json:"chunkSize"`
+	ChunkCount int    `json:"chunkCount"`
+	Received   []int  `json:"received"`
+}
+
+// uploadInChunks uses the resumable session API the browser uses.
+func (h *harness) uploadInChunks(b *http.Client, name string, data []byte) node {
+	h.t.Helper()
+	var s session
+	h.json(b, "POST", "/api/guilds/"+fakediscord.GuildDen+"/uploads", map[string]any{"name": name, "size": len(data)}, http.StatusCreated, &s)
+	for i := s.ChunkCount - 1; i >= 0; i-- { // backwards, to prove order does not matter
+		lo := i * s.ChunkSize
+		hi := min(lo+s.ChunkSize, len(data))
+		resp, body := h.do(b, "PUT", fmt.Sprintf("/api/uploads/%s/chunks/%d", s.ID, i), bytes.NewReader(data[lo:hi]), map[string]string{"Content-Type": "application/octet-stream"})
+		if resp.StatusCode != http.StatusOK {
+			h.t.Fatalf("chunk %d = %d %s", i, resp.StatusCode, body)
+		}
+	}
+	var n node
+	h.json(b, "POST", "/api/uploads/"+s.ID+"/complete", nil, http.StatusCreated, &n)
+	return n
+}
+
+func TestUploadSessionsOverHTTP(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	b := h.browser()
+	h.connect(b)
+	data := testkit.Random(2*(1<<20) + 77)
+	n := h.uploadInChunks(b, "session.bin", data)
+	if n.Size != int64(len(data)) || n.ChunkCount != 3 {
+		t.Fatalf("file = %+v", n)
+	}
+	resp, got := h.do(b, "GET", "/api/nodes/"+n.ID+"/content", nil, nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(got, data) {
+		t.Fatalf("download = %d, equal %v", resp.StatusCode, bytes.Equal(got, data))
+	}
+
+	// A chunk of the wrong size is rejected before anything reaches Discord.
+	var s session
+	h.json(b, "POST", "/api/guilds/"+fakediscord.GuildDen+"/uploads", map[string]any{"name": "x", "size": 10}, http.StatusCreated, &s)
+	before := h.fake.TotalMessages()
+	resp, _ = h.do(b, "PUT", "/api/uploads/"+s.ID+"/chunks/0", bytes.NewReader(make([]byte, 11)), map[string]string{"Content-Type": "application/octet-stream"})
+	if resp.StatusCode != http.StatusBadRequest || h.fake.TotalMessages() != before {
+		t.Fatalf("oversized chunk = %d", resp.StatusCode)
+	}
+	h.json(b, "POST", "/api/uploads/"+s.ID+"/complete", nil, http.StatusConflict, nil)
+	h.json(b, "DELETE", "/api/uploads/"+s.ID, nil, http.StatusNoContent, nil)
+	h.json(b, "GET", "/api/uploads/"+s.ID, nil, http.StatusNotFound, nil)
+}
+
+func TestSurvivesLosingItsDiskThanksToDiscord(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	b := h.browser()
+	h.connect(b)
+	data := testkit.Random(1<<20 + 5)
+	n := h.uploadInChunks(b, "survivor.bin", data)
+	if got, err := h.app.Backup().RunOnce(context.Background()); err != nil || got != 1 {
+		t.Fatalf("backup = %d, %v", got, err)
+	}
+
+	// The host throws the disk away and starts a fresh container.
+	h.wipeDisk()
+	h.boot()
+
+	// Same cookie, same session: the user does not notice.
+	var me struct{ Username string }
+	h.json(b, "GET", "/api/me", nil, http.StatusOK, &me)
+	var listing struct {
+		Children []node `json:"children"`
+	}
+	h.json(b, "GET", "/api/guilds/"+fakediscord.GuildDen+"/nodes", nil, http.StatusOK, &listing)
+	if len(listing.Children) != 1 || listing.Children[0].ID != n.ID {
+		t.Fatalf("after restore the root holds %+v", listing.Children)
+	}
+	resp, got := h.do(b, "GET", "/api/nodes/"+n.ID+"/content", nil, nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(got, data) {
+		t.Fatalf("download after restore = %d, equal %v", resp.StatusCode, bytes.Equal(got, data))
+	}
+	// The restored database knows its backup is current, so nothing is re-posted.
+	if got, err := h.app.Backup().RunOnce(context.Background()); err != nil || got != 0 {
+		t.Fatalf("backup right after restore = %d, %v; want a skip", got, err)
+	}
+}
+
+func TestFreshInstallWithoutBackupsStartsEmpty(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t) // RestoreOnBoot is on, but Discord holds no backup yet
+	b := h.browser()
+	h.do(b, "GET", "/auth/login", nil, nil)
+	h.json(b, "GET", "/api/me", nil, http.StatusOK, nil)
 }

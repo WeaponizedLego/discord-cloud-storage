@@ -35,6 +35,11 @@ gone when it restarts.
 
 `make down` stops everything. The metadata lives in the `dcs-data` volume.
 
+**On Cloudflare (Pages + Containers, about $5/month):** see
+[deploy/cloudflare/README.md](deploy/cloudflare/README.md). There the
+container's disk is thrown away whenever it sleeps, so the server rebuilds
+its metadata from the encrypted backup in Discord on every boot.
+
 ## Develop
 
 | | |
@@ -50,8 +55,10 @@ pnpm only installs packages that have been published for at least 7 days
 ## Recover from a lost database
 
 All metadata is backed up, encrypted, to each server's `#dcs-manifest`
-channel (by default every 15 minutes, and only when it has changed). With the
-bot token and the master key:
+channel (by default every 15 minutes, only when it has changed, and once more
+on shutdown). Set `DCS_RESTORE_ON_BOOT=true` and a server with no database
+rebuilds itself from the newest backup automatically. To do it by hand, with
+the bot token and the master key:
 
 ```bash
 DCS_MASTER_KEY=... DISCORD_BOT_TOKEN=... docker compose run --rm server restore -guild <server id> -out /data/dcs.db -force
@@ -61,6 +68,7 @@ DCS_MASTER_KEY=... DISCORD_BOT_TOKEN=... docker compose run --rm server restore 
 
 ```
 api/openapi.yaml   the HTTP contract (Go server and TS types are generated from it)
+deploy/cloudflare/ Worker + Container and Pages config
 server/            Go: domain, chunk, crypt → services → adapters → app → cmd
 web/               React + Vite SPA (three.js and anime.js for the flashy bits)
 docs/              research and architecture notes

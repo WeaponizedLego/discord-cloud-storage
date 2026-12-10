@@ -140,8 +140,95 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Streams the request body into 15 MiB encrypted chunks posted to Discord. A name that already exists in the folder gets a " (n)" suffix. */
+        /**
+         * @description One-shot upload for scripts and small files: streams the body into 15 MiB encrypted
+         *     chunks. Behind Cloudflare a request body is capped at 100 MB, so browsers use the
+         *     upload sessions below instead. A name that already exists gets a " (n)" suffix.
+         */
         post: operations["uploadFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guilds/{guildId}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: components["parameters"]["GuildId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Starts a resumable upload. The client then PUTs each chunk (exactly chunkSize bytes,
+         *     the last one shorter) in any order and with any parallelism, and finally completes it.
+         *     Each chunk is encrypted and posted to Discord as soon as it arrives. Sessions that are
+         *     not completed within 24 hours are discarded and their chunks deleted.
+         */
+        post: operations["startUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's state, including which chunks have arrived (to resume). */
+        get: operations["getUpload"];
+        put?: never;
+        post?: never;
+        /** @description Cancels the upload; chunks already posted are queued for deletion. */
+        delete: operations["abortUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{uploadId}/chunks/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Stores one chunk. Sending the same index again replaces it (safe to retry). */
+        put: operations["uploadChunk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{uploadId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Turns a session whose chunks have all arrived into a file. */
+        post: operations["completeUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -495,6 +582,38 @@ export interface components {
         InviteURL: {
             url: string;
         };
+        StartUploadRequest: {
+            name: string;
+            /** @description Destination folder. Omit for the root. */
+            parentId?: string;
+            /**
+             * Format: int64
+             * @description Total file size in bytes.
+             */
+            size: number;
+        };
+        UploadSession: {
+            id: string;
+            guildId: string;
+            parentId?: string | null;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** @description Bytes per chunk; only the last chunk may be shorter. */
+            chunkSize: number;
+            chunkCount: number;
+            /** @description Indexes already stored. */
+            received: number[];
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ChunkReceipt: {
+            index: number;
+            /** Format: int64 */
+            size: number;
+            /** @description Channel the chunk went to */
+            channelName: string;
+        };
     };
     responses: {
         /** @description Error */
@@ -511,6 +630,7 @@ export interface components {
         GuildId: string;
         NodeId: string;
         ShareToken: string;
+        UploadId: string;
     };
     requestBodies: never;
     headers: never;
@@ -725,6 +845,139 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             502: components["responses"]["Error"];
+        };
+    };
+    startUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: components["parameters"]["GuildId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Upload session */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadSession"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Upload session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadSession"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    abortUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aborted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    uploadChunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Chunk stored in Discord */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkReceipt"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    completeUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored file */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Node"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     searchNodes: {

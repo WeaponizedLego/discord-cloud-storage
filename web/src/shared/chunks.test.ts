@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHUNK_SIZE, channelFor, chunkCount, chunksCompleted } from './chunks';
+import { CHUNK_SIZE, channelFor, chunkCount, chunkRange } from './chunks';
 
 describe('chunk maths', () => {
   it('uses 15 MiB chunks', () => {
@@ -17,14 +17,28 @@ describe('chunk maths', () => {
     expect(chunkCount(size)).toBe(chunks);
   });
 
-  it('counts only full chunks while bytes are in flight', () => {
-    const size = CHUNK_SIZE * 3;
-    expect(chunksCompleted(0, size)).toBe(0);
-    expect(chunksCompleted(CHUNK_SIZE - 1, size)).toBe(0);
-    expect(chunksCompleted(CHUNK_SIZE, size)).toBe(1);
-    expect(chunksCompleted(size, size)).toBe(3);
-    expect(chunksCompleted(size * 2, size)).toBe(3);
-    expect(chunksCompleted(-10, size)).toBe(0);
+  it('slices chunks of exactly chunkSize bytes, the last one shorter', () => {
+    const size = CHUNK_SIZE * 2 + 5;
+    expect(chunkRange(0, size)).toEqual([0, CHUNK_SIZE]);
+    expect(chunkRange(1, size)).toEqual([CHUNK_SIZE, CHUNK_SIZE * 2]);
+    expect(chunkRange(2, size)).toEqual([CHUNK_SIZE * 2, size]);
+  });
+
+  it('covers the whole file with no gaps for any chunk size', () => {
+    for (const [size, chunkSize] of [[1000, 64], [1024, 256], [7, 10], [0, 10]] as const) {
+      let next = 0;
+      for (let i = 0; i < Math.max(1, Math.ceil(size / chunkSize)); i++) {
+        const [start, end] = chunkRange(i, size, chunkSize);
+        expect(start).toBe(next);
+        expect(end - start).toBeLessThanOrEqual(chunkSize);
+        next = end;
+      }
+      expect(next).toBe(size);
+    }
+  });
+
+  it('gives an empty file one empty chunk', () => {
+    expect(chunkRange(0, 0)).toEqual([0, 0]);
   });
 
   it('assigns channels round-robin', () => {

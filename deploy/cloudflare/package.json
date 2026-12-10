@@ -1,0 +1,17 @@
+{
+  "name": "shardbox-cloudflare",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.28.3",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "deploy:backend": "wrangler deploy -c backend/wrangler.jsonc",
+    "deploy:pages": "cd pages && wrangler pages deploy",
+    "secrets": "for s in DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET DISCORD_BOT_TOKEN DCS_MASTER_KEY; do wrangler secret put $s -c backend/wrangler.jsonc; done"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261201.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.170.0"
+  }
+}

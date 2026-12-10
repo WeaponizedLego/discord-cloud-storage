@@ -37,6 +37,9 @@ type Config struct {
 	TrashRetention    time.Duration
 	JanitorInterval   time.Duration
 	BackupInterval    time.Duration
+	// RestoreOnBoot rebuilds a missing database from the newest backup in
+	// Discord at startup (for hosts with ephemeral disks).
+	RestoreOnBoot bool
 
 	LogLevel slog.Level
 	LogJSON  bool
@@ -61,6 +64,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		JanitorInterval:     r.duration("DCS_JANITOR_INTERVAL", time.Minute),
 		BackupInterval:      r.duration("DCS_BACKUP_INTERVAL", 15*time.Minute),
 		LogJSON:             r.str("DCS_LOG_FORMAT", "text") == "json",
+		RestoreOnBoot:       r.str("DCS_RESTORE_ON_BOOT", "false") == "true",
 	}
 	if err := c.LogLevel.UnmarshalText([]byte(r.str("DCS_LOG_LEVEL", "info"))); err != nil {
 		r.errs = append(r.errs, fmt.Errorf("DCS_LOG_LEVEL: %w", err))

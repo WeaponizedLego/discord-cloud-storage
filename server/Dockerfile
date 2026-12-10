@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # Targets: `server` (default) and `fakediscord` (offline dev stack).
 
-FROM golang:1.26-alpine AS build
+# Build natively and cross-compile (pure Go): fast on Apple Silicon even for linux/amd64.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download

@@ -68,11 +68,13 @@ func New(snap Snapshotter, store Store, discord Discord, keys Keys, cfg Config) 
 
 // index is the JSON body of an index message.
 type index struct {
-	ID        string             `json:"id"`
-	CreatedAt time.Time          `json:"created_at"`
-	SHA256    string             `json:"sha256"`
-	Size      int                `json:"size"`
-	Parts     []domain.MessageID `json:"parts"`
+	ID        string    `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	// SHA256 checks the downloaded file; Digest identifies its content.
+	SHA256 string             `json:"sha256"`
+	Digest string             `json:"digest"`
+	Size   int                `json:"size"`
+	Parts  []domain.MessageID `json:"parts"`
 }
 
 // RunOnce backs up to every ready guild whose last backup differs. It
@@ -82,18 +84,16 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 	if err != nil || len(guilds) == 0 {
 		return 0, err
 	}
-	plain, err := s.snap.Snapshot(ctx)
+	snap, err := s.snap.Snapshot(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("snapshot: %w", err)
 	}
-	sum := sha256.Sum256(plain)
-	digest := hex.EncodeToString(sum[:])
 	var sealed []byte
 	done := 0
 	var errs []error
 	for _, g := range guilds {
 		last, err := s.store.LastBackup(ctx, g.ID)
-		if err == nil && last.SHA256 == digest {
+		if err == nil && last.Digest == snap.Digest {
 			continue
 		}
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -101,11 +101,11 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 			continue
 		}
 		if sealed == nil {
-			if sealed, err = s.keys.SealBackup(plain, aad); err != nil {
+			if sealed, err = s.keys.SealBackup(snap.Data, aad); err != nil {
 				return done, err
 			}
 		}
-		if err := s.backupGuild(ctx, g, sealed, digest, len(plain), last); err != nil {
+		if err := s.backupGuild(ctx, g, sealed, snap, last); err != nil {
 			errs = append(errs, fmt.Errorf("guild %s: %w", g.ID, err))
 			continue
 		}
@@ -127,12 +127,13 @@ func (s *Service) manifest(ctx context.Context, guild domain.GuildID) (domain.Ch
 	return "", fmt.Errorf("no manifest channel: %w", domain.ErrNotFound)
 }
 
-func (s *Service) backupGuild(ctx context.Context, g domain.Guild, sealed []byte, digest string, size int, last Record) error {
+func (s *Service) backupGuild(ctx context.Context, g domain.Guild, sealed []byte, snap Snapshot, last Record) error {
 	ch, err := s.manifest(ctx, g.ID)
 	if err != nil {
 		return err
 	}
-	idx := index{ID: s.cfg.NewID(), CreatedAt: s.cfg.Now().UTC(), SHA256: digest, Size: size}
+	sum := sha256.Sum256(snap.Data)
+	idx := index{ID: s.cfg.NewID(), CreatedAt: s.cfg.Now().UTC(), SHA256: hex.EncodeToString(sum[:]), Digest: snap.Digest, Size: len(snap.Data)}
 	parts := chunk.Count(int64(len(sealed)), int64(s.cfg.PartSize))
 	var posted []domain.ChunkRef
 	for i := range parts {
@@ -155,10 +156,10 @@ func (s *Service) backupGuild(ctx context.Context, g domain.Guild, sealed []byte
 		_ = s.store.EnqueueGC(context.WithoutCancel(ctx), posted)
 		return err
 	}
-	if err := s.store.SaveBackup(ctx, Record{GuildID: g.ID, IndexMessageID: indexID, SHA256: digest, CreatedAt: idx.CreatedAt}); err != nil {
+	if err := s.store.SaveBackup(ctx, Record{GuildID: g.ID, IndexMessageID: indexID, Digest: snap.Digest, CreatedAt: idx.CreatedAt}); err != nil {
 		return err
 	}
-	s.cfg.Log.Info("metadata backed up", "guild", g.ID, "bytes", size, "parts", parts)
+	s.cfg.Log.Info("metadata backed up", "guild", g.ID, "bytes", idx.Size, "parts", parts)
 	if last.IndexMessageID != "" {
 		s.retire(ctx, ch, last.IndexMessageID)
 	}
@@ -192,41 +193,101 @@ func parseIndex(content string) (index, error) {
 	return idx, nil
 }
 
-// Restore rebuilds the metadata database from the newest backup in a
-// guild's manifest channel. It needs only Discord access and the master key.
-func (s *Service) Restore(ctx context.Context, guild domain.GuildID, manifestName string) ([]byte, error) {
+// latest finds the newest backup index in a guild's manifest channel.
+func (s *Service) latest(ctx context.Context, guild domain.GuildID, manifestName string) (index, domain.ChannelID, domain.MessageID, error) {
 	ch, err := s.discord.ChannelByName(ctx, guild, manifestName)
 	if err != nil {
-		return nil, fmt.Errorf("find manifest channel: %w", err)
+		return index{}, "", "", fmt.Errorf("find manifest channel: %w", err)
 	}
 	msgs, err := s.discord.Recent(ctx, ch, 100)
 	if err != nil {
-		return nil, err
+		return index{}, "", "", err
 	}
 	for _, m := range msgs {
-		idx, err := parseIndex(m.Content)
+		if idx, err := parseIndex(m.Content); err == nil {
+			return idx, ch, m.ID, nil
+		}
+	}
+	return index{}, "", "", fmt.Errorf("no backup in the newest 100 messages of guild %s: %w", guild, domain.ErrNotFound)
+}
+
+// fetch downloads, decrypts and checks the backup an index describes.
+func (s *Service) fetch(ctx context.Context, ch domain.ChannelID, idx index) ([]byte, error) {
+	var sealed bytes.Buffer
+	for _, p := range idx.Parts {
+		part, err := s.discord.Get(ctx, domain.ChunkRef{ChannelID: ch, MessageID: p})
 		if err != nil {
+			return nil, fmt.Errorf("fetch backup part %s: %w", p, err)
+		}
+		sealed.Write(part)
+	}
+	plain, err := s.keys.OpenBackup(sealed.Bytes(), aad)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt backup (wrong master key?): %w", err)
+	}
+	sum := sha256.Sum256(plain)
+	if hex.EncodeToString(sum[:]) != idx.SHA256 {
+		return nil, fmt.Errorf("backup checksum mismatch: %w", domain.ErrUpstream)
+	}
+	return plain, nil
+}
+
+// Restore rebuilds the metadata database from the newest backup in one
+// guild's manifest channel. It needs only Discord access and the master key.
+func (s *Service) Restore(ctx context.Context, guild domain.GuildID, manifestName string) ([]byte, error) {
+	idx, ch, _, err := s.latest(ctx, guild, manifestName)
+	if err != nil {
+		return nil, err
+	}
+	return s.fetch(ctx, ch, idx)
+}
+
+// Restored is a recovered database plus the newest backup seen in each
+// guild, so the caller can record them and keep retiring old backups.
+type Restored struct {
+	DB      []byte
+	From    domain.GuildID
+	Records []Record
+}
+
+// RestoreLatest searches every guild the bot is in and restores the newest
+// backup. It returns ErrNotFound only when no guild has any backup; if any
+// guild could not be read it fails, rather than risk restoring a stale copy.
+func (s *Service) RestoreLatest(ctx context.Context, manifestName string) (Restored, error) {
+	guilds, err := s.discord.BotGuilds(ctx)
+	if err != nil {
+		return Restored{}, fmt.Errorf("list the bot's guilds: %w", err)
+	}
+	var (
+		out    Restored
+		best   index
+		bestCh domain.ChannelID
+		errs   []error
+	)
+	for _, g := range guilds {
+		idx, ch, msg, err := s.latest(ctx, g, manifestName)
+		switch {
+		case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
+			continue
+		case err != nil:
+			errs = append(errs, fmt.Errorf("guild %s: %w", g, err))
 			continue
 		}
-		var sealed bytes.Buffer
-		for _, p := range idx.Parts {
-			part, err := s.discord.Get(ctx, domain.ChunkRef{ChannelID: ch, MessageID: p})
-			if err != nil {
-				return nil, fmt.Errorf("fetch backup part %s: %w", p, err)
-			}
-			sealed.Write(part)
+		out.Records = append(out.Records, Record{GuildID: g, IndexMessageID: msg, Digest: idx.Digest, CreatedAt: idx.CreatedAt})
+		if out.From == "" || idx.CreatedAt.After(best.CreatedAt) {
+			out.From, best, bestCh = g, idx, ch
 		}
-		plain, err := s.keys.OpenBackup(sealed.Bytes(), aad)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt backup (wrong master key?): %w", err)
-		}
-		sum := sha256.Sum256(plain)
-		if hex.EncodeToString(sum[:]) != idx.SHA256 {
-			return nil, fmt.Errorf("backup checksum mismatch: %w", domain.ErrUpstream)
-		}
-		return plain, nil
 	}
-	return nil, fmt.Errorf("no backup found in the newest 100 messages: %w", domain.ErrNotFound)
+	if len(errs) > 0 {
+		return Restored{}, errors.Join(errs...)
+	}
+	if out.From == "" {
+		return Restored{}, fmt.Errorf("no metadata backup in any of %d guilds: %w", len(guilds), domain.ErrNotFound)
+	}
+	if out.DB, err = s.fetch(ctx, bestCh, best); err != nil {
+		return Restored{}, err
+	}
+	return out, nil
 }
 
 // Run backs up every Interval until ctx ends.

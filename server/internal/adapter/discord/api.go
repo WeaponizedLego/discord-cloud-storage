@@ -69,6 +69,19 @@ func (c *Client) BotUser(ctx context.Context) (domain.UserID, error) {
 	return c.botID, c.botErr
 }
 
+// BotGuilds lists the guilds the bot is in (first 200).
+func (c *Client) BotGuilds(ctx context.Context) ([]domain.GuildID, error) {
+	var gs []apiGuild
+	if err := c.getJSON(ctx, "/users/@me/guilds?limit=200", &gs); err != nil {
+		return nil, err
+	}
+	out := make([]domain.GuildID, len(gs))
+	for i, g := range gs {
+		out[i] = domain.GuildID(g.ID)
+	}
+	return out, nil
+}
+
 // Guild returns ErrNotFound when the bot is not in the guild.
 func (c *Client) Guild(ctx context.Context, id domain.GuildID) (guilds.GuildInfo, error) {
 	var g apiGuild

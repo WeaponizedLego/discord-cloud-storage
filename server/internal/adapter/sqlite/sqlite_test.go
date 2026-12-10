@@ -264,25 +264,30 @@ func TestAccounts(t *testing.T) {
 func TestSnapshotIsStableAndScrubbed(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	must(t, f.db.CreateSession(f.ctx, domain.Session{ID: "secret-session", UserID: "u1", ExpiresAt: t0.Add(time.Hour)}))
+	must(t, f.db.CreateSession(f.ctx, domain.Session{ID: "hashed-session", UserID: "u1", ExpiresAt: t0.Add(time.Hour)}))
 	a, err := f.db.Snapshot(f.ctx)
 	must(t, err)
-	must(t, f.db.SaveBackup(f.ctx, backup.Record{GuildID: "g1", IndexMessageID: "m", SHA256: "x", CreatedAt: t0}))
+	must(t, f.db.SaveBackup(f.ctx, backup.Record{GuildID: "g1", IndexMessageID: "m", Digest: "x", CreatedAt: t0}))
 	b, err := f.db.Snapshot(f.ctx)
 	must(t, err)
-	if string(a) != string(b) {
-		t.Fatal("snapshot changed although only backup bookkeeping changed")
+	if a.Digest != b.Digest {
+		t.Fatal("digest changed although only backup bookkeeping changed")
+	}
+	f.folder(t, "new", "New", f.root.ID)
+	if c, _ := f.db.Snapshot(f.ctx); c.Digest == a.Digest {
+		t.Fatal("digest did not change when the data did")
 	}
 	path := filepath.Join(t.TempDir(), "snap.db")
-	must(t, os.WriteFile(path, a, 0o600))
+	must(t, os.WriteFile(path, a.Data, 0o600))
 	snap, err := sql.Open("sqlite", "file:"+path)
 	must(t, err)
 	defer snap.Close()
-	var sessions, nodes int
+	var sessions, nodes, backups int
 	must(t, snap.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessions))
 	must(t, snap.QueryRow(`SELECT COUNT(*) FROM nodes`).Scan(&nodes))
-	if sessions != 0 || nodes != 1 {
-		t.Fatalf("snapshot has %d sessions and %d nodes, want 0 and 1", sessions, nodes)
+	must(t, snap.QueryRow(`SELECT COUNT(*) FROM backups`).Scan(&backups))
+	if sessions != 1 || nodes != 1 || backups != 0 {
+		t.Fatalf("snapshot has %d sessions, %d nodes, %d backups; want 1, 1, 0", sessions, nodes, backups)
 	}
 }
 
@@ -292,4 +297,79 @@ func names(ns []domain.Node) []string {
 		out[i] = n.Name
 	}
 	return out
+}
+
+func TestUploadSessions(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	u := domain.Upload{ID: "up1", GuildID: "g1", OwnerID: "u1", ParentID: f.root.ID, Name: "big.bin", Size: 25, ChunkSize: 10, ChunkCount: 3, WrappedKey: []byte("k"), CreatedAt: t0}
+	must(t, f.db.CreateUpload(f.ctx, u))
+	if got, err := f.db.GetUpload(f.ctx, "up1"); err != nil || got.ChunkCount != 3 || got.ChunkLen(2) != 5 {
+		t.Fatalf("GetUpload = %+v, %v", got, err)
+	}
+	put := func(i int, msg string) {
+		t.Helper()
+		must(t, f.db.PutUploadChunk(f.ctx, domain.Chunk{NodeID: "up1", Index: i, Size: u.ChunkLen(i), Ref: domain.ChunkRef{ChannelID: "c", MessageID: domain.MessageID(msg)}}))
+	}
+	put(2, "m2")
+	put(0, "m0-first")
+	put(0, "m0-retry") // a retry replaces the chunk and queues the old message
+	put(1, "m1")
+	if gc, _ := f.db.NextGC(f.ctx, 10); len(gc) != 1 || gc[0].MessageID != "m0-first" {
+		t.Fatalf("GC queue after a retried chunk = %v", gc)
+	}
+	cs, err := f.db.UploadChunks(f.ctx, "up1")
+	if err != nil || len(cs) != 3 || cs[0].Ref.MessageID != "m0-retry" {
+		t.Fatalf("UploadChunks = %+v, %v", cs, err)
+	}
+
+	n := domain.Node{ID: "up1", GuildID: "g1", OwnerID: "u1", ParentID: &f.root.ID, Name: "big.bin", Kind: domain.KindFile, Size: 25, ChunkCount: 3, WrappedKey: []byte("k"), CreatedAt: t0, UpdatedAt: t0}
+	must(t, f.db.CompleteUpload(f.ctx, n))
+	if _, err := f.db.GetUpload(f.ctx, "up1"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("session still exists after completion")
+	}
+	if chunks, _ := f.db.Chunks(f.ctx, "up1"); len(chunks) != 3 {
+		t.Fatalf("file has %d chunks, want 3", len(chunks))
+	}
+}
+
+func TestStaleAndAbortedUploadsAreCleanedUp(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	for i, id := range []string{"old", "new", "gone"} {
+		u := domain.Upload{ID: domain.NodeID(id), GuildID: "g1", OwnerID: "u1", ParentID: f.root.ID, Name: id, Size: 1, ChunkSize: 10, ChunkCount: 1, WrappedKey: []byte("k"), CreatedAt: t0.Add(time.Duration(i) * time.Hour)}
+		must(t, f.db.CreateUpload(f.ctx, u))
+		must(t, f.db.PutUploadChunk(f.ctx, domain.Chunk{NodeID: u.ID, Index: 0, Size: 1, Ref: domain.ChunkRef{ChannelID: "c", MessageID: domain.MessageID(id + "-m")}}))
+	}
+	must(t, f.db.DeleteUpload(f.ctx, "gone"))
+	n, err := f.db.PurgeStaleUploads(f.ctx, t0.Add(30*time.Minute))
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeStaleUploads = %d, %v", n, err)
+	}
+	if _, err := f.db.GetUpload(f.ctx, "new"); err != nil {
+		t.Fatal("a fresh upload was purged")
+	}
+	if gc, _ := f.db.NextGC(f.ctx, 10); len(gc) != 2 {
+		t.Fatalf("GC queue = %v, want the aborted and the stale upload's chunks", gc)
+	}
+}
+
+func TestDigestSurvivesARestore(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.file(t, "a", "a.bin", f.root.ID, 10, 1)
+	snap, err := f.db.Snapshot(f.ctx)
+	must(t, err)
+	// Write the snapshot out and open it as a new database, as a restore does.
+	path := filepath.Join(t.TempDir(), "restored.db")
+	must(t, os.WriteFile(path, snap.Data, 0o600))
+	restored, err := sqlite.Open(f.ctx, path)
+	must(t, err)
+	defer restored.Close()
+	must(t, restored.SaveBackup(f.ctx, backup.Record{GuildID: "g1", IndexMessageID: "m", Digest: snap.Digest, CreatedAt: t0}))
+	again, err := restored.Snapshot(f.ctx)
+	must(t, err)
+	if again.Digest != snap.Digest {
+		t.Fatal("a restored database looks changed although its data is identical")
+	}
 }

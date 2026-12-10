@@ -5,7 +5,7 @@ import { uploadFile } from '../../api/upload';
 import { chunkCount } from '../../shared/chunks';
 import { useToast } from '../../shared/ui/Toasts';
 import { nodesKey } from '../files/api';
-import { jobsToStart, queueReducer, type UploadJob } from './uploadQueue';
+import { jobsToStart, newJob, queueReducer, type UploadJob } from './uploadQueue';
 
 const CONCURRENCY = 2;
 
@@ -33,7 +33,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     const added = list.map((file) => {
       const id = crypto.randomUUID();
       files.current.set(id, file);
-      return { id, guildId: target.guildId, parentId: target.parentId, name: file.name, size: file.size, sent: 0, status: 'queued' as const };
+      return newJob({ id, guildId: target.guildId, parentId: target.parentId, name: file.name, size: file.size });
     });
     if (added.length) dispatch({ type: 'add', jobs: added });
   }, []);
@@ -53,7 +53,12 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         file,
         name: job.name,
         signal: controller.signal,
-        onProgress: (sent) => dispatch({ type: 'progress', id: job.id, sent }),
+        onSession: (session) =>
+          dispatch({ type: 'session', id: job.id, chunkSize: session.chunkSize, chunkCount: session.chunkCount, received: session.received }),
+        onChunkStart: (index) => dispatch({ type: 'chunkStart', id: job.id, index }),
+        onChunkProgress: (index, loaded) => dispatch({ type: 'chunkProgress', id: job.id, index, loaded }),
+        onChunkStored: (receipt) => dispatch({ type: 'chunkStored', id: job.id, index: receipt.index }),
+        onChunkRetry: (index) => dispatch({ type: 'chunkRetry', id: job.id, index }),
       })
         .then((node) => {
           dispatch({ type: 'done', id: job.id });
@@ -63,6 +68,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
           void qc.invalidateQueries({ queryKey: ['guild', job.guildId] });
         })
         .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
           const message = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Upload failed';
           dispatch({ type: 'fail', id: job.id, error: message });
           toast({ text: `${job.name} failed`, sub: message });

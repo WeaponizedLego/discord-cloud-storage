@@ -24,18 +24,9 @@ func (s *Service) Upload(ctx context.Context, user domain.UserID, guild domain.G
 	if err := domain.ValidateName(name); err != nil {
 		return Entry{}, err
 	}
-	_, chans, err := s.access.Authorize(ctx, user, guild)
+	chunkChans, err := s.chunkChannels(ctx, user, guild)
 	if err != nil {
 		return Entry{}, err
-	}
-	var chunkChans []domain.Channel
-	for _, c := range chans {
-		if c.Role == domain.RoleChunks {
-			chunkChans = append(chunkChans, c)
-		}
-	}
-	if len(chunkChans) == 0 {
-		return Entry{}, fmt.Errorf("guild has no chunk channels; provision it again: %w", domain.ErrConflict)
 	}
 	folder, err := s.liveFolder(ctx, user, guild, parent)
 	if err != nil {
@@ -171,9 +162,31 @@ func (s *Service) discard(ctx context.Context, chunks []domain.Chunk) {
 	}
 }
 
+// chunkChannels returns the guild's chunk channels if the user may store files there.
+func (s *Service) chunkChannels(ctx context.Context, user domain.UserID, guild domain.GuildID) ([]domain.Channel, error) {
+	_, chans, err := s.access.Authorize(ctx, user, guild)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Channel
+	for _, c := range chans {
+		if c.Role == domain.RoleChunks {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("guild has no chunk channels; provision it again: %w", domain.ErrConflict)
+	}
+	return out, nil
+}
+
+// detectMime guesses a type from the name, then from the first bytes if any.
 func detectMime(name string, head []byte) string {
 	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
 		return t
+	}
+	if len(head) == 0 {
+		return "application/octet-stream"
 	}
 	return http.DetectContentType(head)
 }

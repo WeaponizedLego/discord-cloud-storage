@@ -3,6 +3,8 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -76,8 +78,12 @@ func (s *Service) Login(ctx context.Context, code, redirectURI string) (domain.S
 	// Opportunistic cleanup; failure here must not block sign-in.
 	_ = s.store.DeleteExpiredSessions(ctx, now)
 
+	// The cookie carries the ID; the database (and its backups in Discord)
+	// only ever sees a hash of it.
 	sess := domain.Session{ID: s.cfg.NewSessionID(), UserID: user.ID, ExpiresAt: now.Add(s.cfg.SessionTTL)}
-	if err := s.store.CreateSession(ctx, sess); err != nil {
+	stored := sess
+	stored.ID = hashID(sess.ID)
+	if err := s.store.CreateSession(ctx, stored); err != nil {
 		return domain.Session{}, err
 	}
 	return sess, nil
@@ -88,7 +94,7 @@ func (s *Service) Authenticate(ctx context.Context, sessionID string) (domain.Us
 	if sessionID == "" {
 		return domain.User{}, domain.ErrUnauthorized
 	}
-	sess, err := s.store.GetSession(ctx, sessionID)
+	sess, err := s.store.GetSession(ctx, hashID(sessionID))
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.User{}, domain.ErrUnauthorized
 	}
@@ -96,7 +102,7 @@ func (s *Service) Authenticate(ctx context.Context, sessionID string) (domain.Us
 		return domain.User{}, err
 	}
 	if !s.cfg.Now().Before(sess.ExpiresAt) {
-		_ = s.store.DeleteSession(ctx, sessionID)
+		_ = s.store.DeleteSession(ctx, sess.ID)
 		return domain.User{}, fmt.Errorf("session expired: %w", domain.ErrUnauthorized)
 	}
 	return s.store.GetUser(ctx, sess.UserID)
@@ -104,5 +110,10 @@ func (s *Service) Authenticate(ctx context.Context, sessionID string) (domain.Us
 
 // Logout ends a session.
 func (s *Service) Logout(ctx context.Context, sessionID string) error {
-	return s.store.DeleteSession(ctx, sessionID)
+	return s.store.DeleteSession(ctx, hashID(sessionID))
+}
+
+func hashID(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
 }

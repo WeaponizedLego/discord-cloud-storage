@@ -14,6 +14,8 @@ import (
 type Config struct {
 	// Retention is how long trashed files wait before their chunks go.
 	Retention time.Duration
+	// UploadTTL is how long an unfinished upload session may live.
+	UploadTTL time.Duration
 	Interval  time.Duration
 	// Batch caps how many messages one pass deletes.
 	Batch int
@@ -33,6 +35,9 @@ func New(store Store, deleter Deleter, cfg Config) *Janitor {
 	if cfg.Retention == 0 {
 		cfg.Retention = 7 * 24 * time.Hour
 	}
+	if cfg.UploadTTL == 0 {
+		cfg.UploadTTL = 24 * time.Hour
+	}
 	if cfg.Interval == 0 {
 		cfg.Interval = time.Minute
 	}
@@ -47,9 +52,10 @@ func New(store Store, deleter Deleter, cfg Config) *Janitor {
 
 // Result summarises one pass.
 type Result struct {
-	Purged  int
-	Deleted int
-	Failed  int
+	Purged    int
+	Abandoned int
+	Deleted   int
+	Failed    int
 }
 
 // RunOnce purges expired trash and deletes queued messages.
@@ -60,6 +66,9 @@ func (j *Janitor) RunOnce(ctx context.Context) (Result, error) {
 		return res, err
 	}
 	res.Purged = purged
+	if res.Abandoned, err = j.store.PurgeStaleUploads(ctx, j.cfg.Now().Add(-j.cfg.UploadTTL)); err != nil {
+		return res, err
+	}
 	refs, err := j.store.NextGC(ctx, j.cfg.Batch)
 	if err != nil {
 		return res, err
@@ -99,7 +108,7 @@ func (j *Janitor) Run(ctx context.Context) {
 		case err != nil && ctx.Err() == nil:
 			j.cfg.Log.Error("janitor pass failed", "err", err)
 		case res != (Result{}):
-			j.cfg.Log.Info("janitor pass", "purged_nodes", res.Purged, "deleted_messages", res.Deleted, "failed", res.Failed)
+			j.cfg.Log.Info("janitor pass", "purged_nodes", res.Purged, "abandoned_uploads", res.Abandoned, "deleted_messages", res.Deleted, "failed", res.Failed)
 		}
 		select {
 		case <-ctx.Done():

@@ -1,6 +1,7 @@
 package janitor_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -74,5 +75,23 @@ func TestRunStopsWithContext(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not stop after its context ended")
+	}
+}
+
+func TestDiscardsAbandonedUploads(t *testing.T) {
+	t.Parallel()
+	w := testkit.NewWorld(t, testkit.Options{ChunkSize: 100})
+	s, err := w.Files.StartUpload(w.Ctx, testkit.Alice, testkit.Guild, nil, "half.bin", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Files.PutChunk(w.Ctx, testkit.Alice, s.ID, 0, bytes.NewReader(make([]byte, 100))); err != nil {
+		t.Fatal(err)
+	}
+	j := janitor.New(w.DB, w.Blobs, janitor.Config{Now: w.Clock.Now, Log: testkit.Quiet()})
+	w.Clock.Advance(25 * time.Hour)
+	res, err := j.RunOnce(w.Ctx)
+	if err != nil || res.Abandoned != 1 || res.Deleted != 1 || w.Blobs.Len() != 0 {
+		t.Fatalf("pass = %+v, %v; %d messages left", res, err, w.Blobs.Len())
 	}
 }

@@ -143,3 +143,24 @@ type Crumb struct {
 	ID   NodeID
 	Name string
 }
+
+// Upload is a resumable upload in progress. Its ID becomes the file's node
+// ID on completion, so the content key is wrapped for that ID up front.
+type Upload struct {
+	ID         NodeID
+	GuildID    GuildID
+	OwnerID    UserID
+	ParentID   NodeID
+	Name       string
+	Size       int64
+	ChunkSize  int
+	ChunkCount int
+	WrappedKey []byte
+	CreatedAt  time.Time
+}
+
+// ChunkLen is the exact plaintext length chunk index must have.
+func (u Upload) ChunkLen(index int) int64 {
+	start := int64(index) * int64(u.ChunkSize)
+	return max(min(int64(u.ChunkSize), u.Size-start), 0)
+}

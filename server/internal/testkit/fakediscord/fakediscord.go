@@ -353,6 +353,18 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) myGuilds(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") == "Bot "+s.opts.BotToken {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		out := []map[string]any{}
+		for _, g := range s.sortedGuilds() {
+			if g.BotIn {
+				out = append(out, map[string]any{"id": g.ID, "name": g.Name, "icon": nil})
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	if !s.bearer(r) {
 		apiError(w, http.StatusUnauthorized, 0, "401: Unauthorized")
 		return

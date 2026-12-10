@@ -119,7 +119,7 @@ func (d *DB) LastBackup(ctx context.Context, guild domain.GuildID) (backup.Recor
 	var r backup.Record
 	var created int64
 	err := d.db.QueryRowContext(ctx, `SELECT guild_id, index_message_id, sha256, created_at FROM backups WHERE guild_id = ?`, guild).
-		Scan(&r.GuildID, &r.IndexMessageID, &r.SHA256, &created)
+		Scan(&r.GuildID, &r.IndexMessageID, &r.Digest, &created)
 	r.CreatedAt = fromMS(created)
 	return r, notFound(err, "backup")
 }
@@ -129,6 +129,6 @@ func (d *DB) SaveBackup(ctx context.Context, r backup.Record) error {
 	_, err := d.db.ExecContext(ctx, `
 		INSERT INTO backups (guild_id, index_message_id, sha256, created_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (guild_id) DO UPDATE SET index_message_id = excluded.index_message_id, sha256 = excluded.sha256, created_at = excluded.created_at`,
-		r.GuildID, r.IndexMessageID, r.SHA256, ms(r.CreatedAt))
+		r.GuildID, r.IndexMessageID, r.Digest, ms(r.CreatedAt))
 	return err
 }

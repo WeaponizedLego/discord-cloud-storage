@@ -1,0 +1,36 @@
+// The Shardbox API: a Worker that forwards every request to one container
+// running server/Dockerfile. Deploy with `pnpm deploy:backend` (needs Docker).
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "shardbox-backend",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "observability": { "enabled": true },
+
+  "containers": [
+    {
+      "class_name": "ShardboxServer",
+      "image": "../../../server/Dockerfile",
+      "image_build_context": "../../../server",
+      // 1/4 vCPU, 1 GiB. "lite" (256 MiB) is cheaper but tight for 15 MiB chunks.
+      "instance_type": "basic",
+      // SQLite has a single writer: never run two servers.
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SHARDBOX", "class_name": "ShardboxServer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShardboxServer"] }],
+
+  // Wake once a day so the janitor empties the trash and deletes old chunks.
+  "triggers": { "crons": ["17 4 * * *"] },
+
+  "vars": {
+    // Where the Pages site is served (its custom domain). OAuth redirects and
+    // share links use it, and the Discord app lists its /auth/* callbacks.
+    "DCS_PUBLIC_URL": "https://shardbox.soop.dk"
+  }
+  // Secrets (set with `pnpm secrets`): DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET,
+  // DISCORD_BOT_TOKEN, DCS_MASTER_KEY.
+}

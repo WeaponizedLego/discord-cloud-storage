@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CHANNEL_HEX, chunkCount } from '../../shared/chunks';
+import { CHANNEL_HEX } from '../../shared/chunks';
 import { formatBytes, pad3 } from '../../shared/format';
 import { extensionOf } from '../../shared/kinds';
 import { Icon } from '../../shared/ui/Icon';
 import type { ShredPhase, Shredder as ShredderType } from './shredder/Shredder';
-import { storedChunks, type UploadJob } from './uploadQueue';
+import { storedChunks, totalChunks, type UploadJob } from './uploadQueue';
 import { useUploads } from './UploadProvider';
 
 const CAPTIONS: Record<ShredPhase, (job: UploadJob, chunks: number) => [string, string]> = {
@@ -43,7 +43,7 @@ export function ShredderView() {
   const [unavailable, setUnavailable] = useState(false);
   const job = featuredJob(jobs);
   const jobId = job?.id;
-  const total = job ? chunkCount(job.size) : 0;
+  const total = job ? totalChunks(job) : 0;
   const stored = job ? storedChunks(job) : 0;
 
   useEffect(() => {
@@ -72,17 +72,18 @@ export function ShredderView() {
     };
   }, [shredderOpen]);
 
-  // A new featured job restarts the scene.
+  // A new featured job restarts the scene; a chunk falls into its bin the
+  // moment the server's receipt for it arrives (`stored` below).
   const name = job?.name ?? '';
   const size = job?.size ?? 0;
   useEffect(() => {
     if (!shredderOpen || !jobId) return undefined;
     const id = window.setTimeout(() => {
       setLog([]);
-      shredder.current?.start({ name, ext: extensionOf(name), sizeLabel: formatBytes(size), chunks: chunkCount(size) });
+      shredder.current?.start({ name, ext: extensionOf(name), sizeLabel: formatBytes(size), chunks: total });
     }, 50);
     return () => window.clearTimeout(id);
-  }, [shredderOpen, jobId, name, size]);
+  }, [shredderOpen, jobId, name, size, total]);
 
   useEffect(() => shredder.current?.setStored(stored), [stored, jobId]);
   useEffect(() => shredder.current?.setSlowMotion(slow), [slow]);

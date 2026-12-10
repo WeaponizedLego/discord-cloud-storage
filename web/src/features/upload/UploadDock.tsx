@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { chunkCount } from '../../shared/chunks';
 import { KIND_COLOR, kindOf } from '../../shared/kinds';
 import { Icon } from '../../shared/ui/Icon';
-import { remainingChunks, storedChunks, tilesFor, type UploadJob } from './uploadQueue';
+import { remainingChunks, storedChunks, tilesFor, totalChunks, type UploadJob } from './uploadQueue';
 import { useUploads } from './UploadProvider';
 import './upload.css';
 
@@ -10,7 +9,7 @@ function stateLabel(job: UploadJob): string {
   if (job.status === 'queued') return 'queued';
   if (job.status === 'error') return 'failed';
   if (job.status === 'done') return 'stored';
-  return `${storedChunks(job)}/${chunkCount(job.size)}`;
+  return `${storedChunks(job)}/${totalChunks(job)}`;
 }
 
 export function UploadDock() {

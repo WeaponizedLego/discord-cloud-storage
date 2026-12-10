@@ -9,11 +9,14 @@ export function chunkCount(size: number): number {
   return Math.max(1, Math.ceil(size / CHUNK_SIZE));
 }
 
-/** Chunks fully covered by `sentBytes` of a `size`-byte upload. */
-export function chunksCompleted(sentBytes: number, size: number): number {
-  const total = chunkCount(size);
-  if (sentBytes >= size) return total;
-  return Math.min(total, Math.floor(Math.max(0, sentBytes) / CHUNK_SIZE));
+/**
+ * Byte range [start, end) of chunk `index` in a `size`-byte file: every chunk
+ * is exactly `chunkSize` bytes except the last, which may be shorter (and is
+ * empty for an empty file).
+ */
+export function chunkRange(index: number, size: number, chunkSize = CHUNK_SIZE): [number, number] {
+  const start = Math.min(index * chunkSize, size);
+  return [start, Math.min(start + chunkSize, size)];
 }
 
 /** Round-robin channel for chunk `index`, as the server assigns them. */

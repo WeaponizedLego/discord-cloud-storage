@@ -108,3 +108,16 @@ func TestSessionsExpireAndLogOut(t *testing.T) {
 		t.Fatalf("logged-out session = %v, want ErrUnauthorized", err)
 	}
 }
+
+func TestSessionIDsAreStoredHashed(t *testing.T) {
+	t.Parallel()
+	svc, db, _ := setup(t, stubOAuth{})
+	ctx := context.Background()
+	sess, err := svc.Login(ctx, "good-code", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetSession(ctx, sess.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("the raw session ID is stored in the database")
+	}
+}
