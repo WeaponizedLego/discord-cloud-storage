@@ -5,8 +5,8 @@ import { redirectTo } from '../../shared/navigation';
 export const guildsKey = ['guilds'] as const;
 export const guildKey = (id: string) => ['guild', id] as const;
 
-export function useGuilds() {
-  return useQuery<ApiGuildSummary[]>({ queryKey: guildsKey, queryFn: () => call(api.GET('/api/guilds')) });
+export function useGuilds({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<ApiGuildSummary[]>({ queryKey: guildsKey, queryFn: () => call(api.GET('/api/guilds')), enabled });
 }
 
 export function useGuild(guildId: string) {

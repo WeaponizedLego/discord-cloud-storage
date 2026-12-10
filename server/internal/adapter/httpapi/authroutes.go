@@ -24,7 +24,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.cfg.AuthorizeURL+"?"+q.Encode(), http.StatusFound)
 }
 
-// callback finishes sign-in and sends the user to the server picker.
+// callback finishes sign-in and sends the user home; the web app then opens
+// their last vault, or the server picker if there is none.
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	c, err := r.Cookie(stateCookie)
@@ -44,7 +45,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, sessionCookie, sess.ID, sessionMaxAge)
-	http.Redirect(w, r, s.cfg.PublicURL+"/connect", http.StatusFound)
+	http.Redirect(w, r, s.cfg.PublicURL+"/", http.StatusFound)
 }
 
 // botCallback is where Discord returns after the bot was added to a guild.

@@ -6,6 +6,7 @@ import { CubeBackground } from '../../shared/three/CubeBackground';
 import { Icon } from '../../shared/ui/Icon';
 import { Logo } from '../../shared/ui/Logo';
 import { UserChip } from '../auth/UserChip';
+import { sortGuilds } from './home';
 import { ProvisionTerminal } from './ProvisionTerminal';
 import { useGuilds, useInvite, useProvision } from './useGuilds';
 import './connect.css';
@@ -39,7 +40,8 @@ export function ConnectPage() {
   const [selectedId, setSelectedId] = useState<string | null>(returnedGuild);
   const [burst, setBurst] = useState(0);
 
-  const list = useMemo(() => guilds.data ?? [], [guilds.data]);
+  const list = useMemo(() => sortGuilds(guilds.data ?? []), [guilds.data]);
+  const vaults = list.filter((g) => g.connected);
   const selected = list.find((g) => g.id === selectedId) ?? null;
 
   useEffect(() => {
@@ -89,6 +91,16 @@ export function ConnectPage() {
           {guilds.isPending && <p className="connect__note mono">loading your servers…</p>}
           {guilds.isError && <p className="connect__note mono">Couldn&apos;t load your servers: {guilds.error.message}</p>}
           {guilds.isSuccess && list.length === 0 && <p className="connect__note mono">You aren&apos;t in any Discord servers yet.</p>}
+          {vaults.length > 0 && (
+            <nav className="connect__vaults" aria-label="Your vaults" data-stagger>
+              <span className="connect__vaults-label mono">your vaults</span>
+              {vaults.map((g) => (
+                <Link key={g.id} className="btn btn--primary sheen" to={`/g/${g.id}`}>
+                  {g.name} <Icon name="arrowRight" />
+                </Link>
+              ))}
+            </nav>
+          )}
           <div className="connect__grid">
             {list.map((g) => {
               const usable = g.connected || g.canManage;

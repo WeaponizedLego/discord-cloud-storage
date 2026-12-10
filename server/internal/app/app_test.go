@@ -149,8 +149,8 @@ func TestEndToEnd(t *testing.T) {
 
 	// Sign in.
 	resp, _ := h.do(b, "GET", "/auth/login", nil, nil)
-	if resp.StatusCode != http.StatusFound || !strings.HasSuffix(resp.Header.Get("Location"), "/connect") {
-		t.Fatalf("login ended at %d %s, want a redirect to /connect", resp.StatusCode, resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != h.url+"/" {
+		t.Fatalf("login ended at %d %s, want a redirect home", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	var me struct{ Username string }
 	h.json(b, "GET", "/api/me", nil, 200, &me)

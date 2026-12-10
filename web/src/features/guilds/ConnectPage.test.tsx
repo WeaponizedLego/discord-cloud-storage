@@ -67,4 +67,13 @@ describe('connect page', () => {
     expect(await screen.findByText('$ shardbox provision --guild "Gremlin Den"')).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Open the vault/ }, { timeout: 5000 })).toHaveAttribute('href', '/g/a');
   });
+
+  it('lists connected servers first, with a one-click way into each vault', async () => {
+    renderAt('/connect');
+    const vaults = await screen.findByRole('navigation', { name: 'Your vaults' });
+    expect(vaults).toHaveTextContent('Basement LAN');
+    expect(screen.getByRole('link', { name: /Basement LAN/ })).toHaveAttribute('href', '/g/g1');
+    const tiles = screen.getAllByRole('button', { name: /Basement LAN|Gremlin Den|Study Hall/ });
+    expect(tiles.map((t) => t.querySelector('.srv__name')?.textContent)).toEqual(['Basement LAN', 'Gremlin Den', 'Study Hall']);
+  });
 });
