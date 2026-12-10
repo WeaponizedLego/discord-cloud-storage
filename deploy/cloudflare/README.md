@@ -1,106 +1,104 @@
-# Deploying to Cloudflare (~$5/month)
+# Hosting: Cloudflare Pages + a backend
 
 ```
-browser ──▶ Cloudflare Pages (web/dist)
-              └─ /api/*, /auth/*  ──service binding──▶  Worker "shardbox-backend"
-                                                          └─ Durable Object ──▶ Container (server/Dockerfile)
-                                                                                   └─▶ Discord
+browser ──▶ https://shardbox.soop.dk  (Cloudflare Pages, built from web/)
+              ├─ every page: the static build (web/dist)
+              └─ /api/*, /auth/* ──▶ Pages Function (web/functions) ──▶ BACKEND_URL ──▶ Discord
 ```
 
-- **Pages** serves the web app. Two tiny Pages Functions forward `/api/*` and
-  `/auth/*` to the backend Worker, so everything is one origin: cookies and
-  OAuth work unchanged.
-- **The backend Worker** keeps exactly one container running the Go server
-  (SQLite has a single writer). The container sleeps after 10 idle minutes and
-  wakes on the next request.
-- **Nothing is kept on Cloudflare's disks.** A container's disk is wiped
-  whenever it sleeps. On every boot the server rebuilds its metadata from the
-  newest encrypted backup in `#dcs-manifest`, and it backs up again within
-  30 seconds of any change. File contents only ever live in Discord.
+The browser only ever talks to `shardbox.soop.dk`. A tiny Pages Function
+forwards `/api` and `/auth` to the Go server, so the session cookie and the
+Discord OAuth redirects work exactly as they do locally.
+`web/public/_routes.json` limits the function to those two prefixes, so page
+loads stay free static files.
 
-## Cost
+The backend can run anywhere that runs `server/Dockerfile`. Today that's
+DigitalOcean App Platform (option A). Cloudflare Containers is an alternative
+(option B).
 
-The Workers Paid plan ($5/month) is needed for Containers. It includes
-25 GiB-hours of memory, 375 vCPU-minutes, 200 GB-hours of disk and 1 TB of
-egress (NA/EU) a month. The `basic` instance (1 GiB) only bills while awake,
-so light use stays inside the plan. A daily cron wakes it so the janitor can
-empty the trash.
+## Frontend: Cloudflare Pages (from GitHub)
 
-## One-time setup
+In the Cloudflare dashboard, go to Workers & Pages → Create application →
+"Need to use the legacy Pages workflow? **Continue to Pages**" → Import an
+existing Git repository → `WeaponizedLego/discord-cloud-storage`.
 
-You need a Cloudflare account on Workers Paid, Docker running locally (wrangler
-builds the linux/amd64 image), and a Discord application with a bot.
+| Setting | Value |
+|---|---|
+| Production branch | `main` |
+| Framework preset | None |
+| Build command | `pnpm run build` |
+| Build output directory | `dist` |
+| Root directory | `web` |
+| Variable `NODE_VERSION` | `24` |
+| Variable `BACKEND_URL` | the backend's own address, e.g. `https://shardbox-7pnyx.ondigitalocean.app` (no trailing slash) |
+
+Neither variable is secret: Pages holds no secrets at all. Every push to
+`main` redeploys.
+
+**Custom domain:** Pages project → Custom domains → add `shardbox.soop.dk`.
+Then, where `soop.dk`'s DNS lives (DigitalOcean), add
+`CNAME shardbox → <project>.pages.dev.`
+
+## Backend option A: DigitalOcean App Platform (current)
+
+One **web service** component, and nothing else (no static site: Pages serves
+the pages):
+
+| Setting | Value |
+|---|---|
+| Source directory | `/server` (Dockerfile build) |
+| HTTP port / health check | `8080` / `/healthz` |
+| Instances | exactly **1** (SQLite has a single writer); no autoscaling |
+| Route | `/` (only Pages talks to it) |
+
+Environment variables (mark the secret ones *Encrypt*, scope *Run time*):
+
+| Variable | Value |
+|---|---|
+| `DISCORD_CLIENT_ID` | `1580538253826723881` |
+| `DISCORD_CLIENT_SECRET` | Discord portal → OAuth2 → Reset Secret (encrypt) |
+| `DISCORD_BOT_TOKEN` | Discord portal → Bot → Reset Token (encrypt) |
+| `DCS_MASTER_KEY` | `openssl rand -base64 32`, with a copy kept safe (encrypt) |
+| `DCS_PUBLIC_URL` | `https://shardbox.soop.dk` (the Pages domain, not the DigitalOcean one) |
+| `DCS_RESTORE_ON_BOOT` | `true` (App Platform's disk resets on every deploy) |
+| `DCS_BACKUP_INTERVAL` | `30s` |
+
+On a deploy, the server rebuilds its metadata from the newest encrypted
+backup in `#dcs-manifest`. It backs up within 30 s of any change and once
+more on shutdown.
+
+The DigitalOcean address stays publicly reachable, but that's harmless.
+Cookies are issued for `shardbox.soop.dk`, and OAuth always returns there.
+
+## Backend option B: Cloudflare Containers (needs Workers Paid, $5/month)
+
+`backend/` holds a Worker plus a Durable Object that runs exactly one
+container from `server/Dockerfile`. It sleeps after 10 idle minutes,
+restores from Discord on wake, and a daily cron runs the janitor.
 
 ```bash
 cd deploy/cloudflare
 npx --yes pnpm@11.28.3 install
 npx --yes pnpm@11.28.3 exec wrangler login
+npx --yes pnpm@11.28.3 run deploy:backend   # needs Docker running (builds linux/amd64)
+npx --yes pnpm@11.28.3 run secrets          # DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_BOT_TOKEN, DCS_MASTER_KEY
 ```
 
-1. **Create the Pages project** (if `shardbox` is taken, pick another name
-   and change `name` in `pages/wrangler.jsonc` to match):
+Then set the Pages project's `BACKEND_URL` to the Worker's
+`https://shardbox-backend.<subdomain>.workers.dev` address. Settings for an
+ephemeral host (restore on boot, 30 s backups) are built into the Worker.
 
-   ```bash
-   npx --yes pnpm@11.28.3 exec wrangler pages project create shardbox --production-branch main
-   ```
+## Rules that apply either way
 
-2. **Custom domain.** The site lives at `https://shardbox.soop.dk`
-   (`DCS_PUBLIC_URL` in `backend/wrangler.jsonc`). In the Cloudflare
-   dashboard: Workers & Pages → shardbox → Custom domains → add
-   `shardbox.soop.dk`. If `soop.dk` is a Cloudflare zone the DNS record is
-   created for you; otherwise add a `CNAME shardbox → shardbox.pages.dev` at
-   your DNS host.
-
-3. **Discord application** "Shardbox" (application ID `1580538253826723881`)
-   already has these OAuth2 redirects:
-   - `https://shardbox.soop.dk/auth/callback` and `/auth/bot-callback`
-   - `http://localhost:3000/auth/callback` and `/auth/bot-callback` (for
-     `make up`)
-
-   If the domain ever changes, update both `DCS_PUBLIC_URL` and these.
-
-4. **Secrets.** This prompts for `DISCORD_CLIENT_ID`,
-   `DISCORD_CLIENT_SECRET`, `DISCORD_BOT_TOKEN` and `DCS_MASTER_KEY`:
-
-   ```bash
-   npx --yes pnpm@11.28.3 run secrets
-   ```
-
-   Make the master key with `openssl rand -base64 32` and keep a copy
-   somewhere safe. **If you lose it, every file and every backup becomes
-   unreadable.**
-
-## Deploy
-
-From the repository root:
-
-```bash
-make deploy-backend
-```
-
-```bash
-make deploy-web
-```
-
-The first backend deploy pushes the image, and the container can take a few
-minutes to be ready. Open the site, sign in with Discord, pick a server and
-invite the bot.
-
-## Good to know
-
-- **Cold starts.** The first request after a sleep waits while the server
-  downloads and decrypts its metadata from Discord, usually a few seconds.
-- **What a crash can lose.** Up to the last ~30 seconds of metadata changes
-  (renames, new folders, finished uploads) if the container dies before its
-  next backup. Chunks already in Discord are not lost; an upload that was not
-  completed is simply gone.
-- **Uploads** use one request per 15 MiB chunk, because Cloudflare caps
-  request bodies at 100 MB.
-- **Rotating a secret** needs a fresh container: run
-  `make deploy-backend` again after changing it.
-- **Discord may block Cloudflare IPs.** Discord's API sits behind Cloudflare,
-  and hosts with shared outbound IPs have seen bots blocked with "Error 1015".
-  If the logs (`npx --yes pnpm@11.28.3 exec wrangler tail -c backend/wrangler.jsonc`)
-  show that, this host may not work for the bot.
-- **Restoring elsewhere.** The same backups work with `dcs restore` (see the
-  root README) if you ever move off Cloudflare.
+- **Run exactly one backend.** Two servers on the same bot would each back up
+  their own database to the same Discord servers and overwrite each other.
+  Delete the old one before starting another.
+- **Discord redirects** (already set on the "Shardbox" app):
+  `https://shardbox.soop.dk/auth/callback` and `/auth/bot-callback`, plus the
+  `http://localhost:3000` pair for `make up`.
+- **Secrets only live on the backend**, never on Pages. The web app reads no
+  environment variables, and the build contains none.
+- **Uploads** use one request per 15 MiB chunk, which stays under Cloudflare's
+  100 MB request limit.
+- **Never lose `DCS_MASTER_KEY`.** Without it, every file and every backup is
+  unreadable.

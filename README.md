@@ -35,10 +35,11 @@ gone when it restarts.
 
 `make down` stops everything. The metadata lives in the `dcs-data` volume.
 
-**On Cloudflare (Pages + Containers, about $5/month):** see
-[deploy/cloudflare/README.md](deploy/cloudflare/README.md). There the
-container's disk is thrown away whenever it sleeps, so the server rebuilds
-its metadata from the encrypted backup in Discord on every boot.
+**Hosted:** the web app is on Cloudflare Pages (built from `web/`), and a
+Pages Function forwards `/api` and `/auth` to the Go server on DigitalOcean
+App Platform, or on Cloudflare Containers. Both hosts wipe the disk on
+redeploy, so the server rebuilds its metadata from the encrypted backup in
+Discord on every boot. See [deploy/cloudflare/README.md](deploy/cloudflare/README.md).
 
 ## Develop
 
@@ -68,7 +69,7 @@ DCS_MASTER_KEY=... DISCORD_BOT_TOKEN=... docker compose run --rm server restore 
 
 ```
 api/openapi.yaml   the HTTP contract (Go server and TS types are generated from it)
-deploy/cloudflare/ Worker + Container and Pages config
+deploy/cloudflare/ hosting guide, plus the optional Cloudflare Containers backend
 server/            Go: domain, chunk, crypt → services → adapters → app → cmd
 web/               React + Vite SPA (three.js and anime.js for the flashy bits)
 docs/              research and architecture notes

@@ -12,7 +12,7 @@ Background: [research.md](research.md).
 - **No file versions yet.** Uploading a name that already exists creates `name (1).ext`.
 - **Resumable uploads (added for Cloudflare).** Browsers start an upload session, PUT each 15 MiB chunk as its own request (any order, retries replace), then complete it. Cloudflare caps request bodies at 100 MB. The one-shot `POST /files` stays for scripts. The janitor discards sessions left unfinished for 24 hours.
 - **Discord is also the database's durable home.** With `DCS_RESTORE_ON_BOOT=true`, a server without a database restores the newest backup found in any guild the bot is in. It refuses to start empty if Discord can't be read, so it never overwrites a good backup. "Has anything changed?" compares a digest of the rows, not the file bytes, which SQLite rewrites on reopen. Session IDs are stored hashed, so backups can include sessions and users stay signed in across restarts.
-- **Hosting.** `deploy/cloudflare` runs the server in a Cloudflare Container behind a Worker (one Durable Object, one instance), with the SPA on Pages. See its README.
+- **Hosting.** The SPA is on Cloudflare Pages, built from `web/`. `web/functions` proxies `/api` and `/auth` to `BACKEND_URL`, so everything stays on one origin. The backend runs on DigitalOcean App Platform, or optionally in a Cloudflare Container behind a Worker (`deploy/cloudflare/backend`). See `deploy/cloudflare/README.md`.
 - **Guild provisioning** creates a `shardbox` category, `#shard-00`…`#shard-03` and `#dcs-manifest`, all hidden from `@everyone` and visible only to the bot.
 
 ## Decisions so far

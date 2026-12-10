@@ -44,3 +44,6 @@ data/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Wrangler local state
+.wrangler/

@@ -6,7 +6,6 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "deploy:backend": "wrangler deploy -c backend/wrangler.jsonc",
-    "deploy:pages": "cd pages && wrangler pages deploy",
     "secrets": "for s in DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET DISCORD_BOT_TOKEN DCS_MASTER_KEY; do wrangler secret put $s -c backend/wrangler.jsonc; done"
   },
   "devDependencies": {
